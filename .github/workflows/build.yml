@@ -70,7 +70,7 @@ jobs:
             unzip -o makerom.zip -d makerom-bin
             install -m 755 "$(find makerom-bin -type f -name makerom | head -n 1)" /usr/local/bin/makerom
             # The prebuilt file may need a newer glibc than this container has. Check that it really runs.
-            if makerom -version > /dev/null 2>&1; then
+            if makerom -help > /dev/null 2>&1; then
               need_source=0
             else
               echo "The prebuilt makerom does not run here, so it will be built from source."
@@ -83,8 +83,7 @@ jobs:
             make -C Project_CTR/makerom -j"$(nproc)"
             install -m 755 "$(find Project_CTR/makerom -type f -name makerom -perm -u+x | head -n 1)" /usr/local/bin/makerom
           fi
-          makerom -version
-
+          makerom -help | head -n 5
       - name: Install bannertool
         env:
           GH_TOKEN: ${{ github.token }}
