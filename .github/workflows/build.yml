@@ -59,6 +59,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -e
+          need_source=1
           url=$(curl -fsSL -H "Authorization: Bearer $GH_TOKEN" \
             https://api.github.com/repos/3DSGuy/Project_CTR/releases \
             | grep -o '"browser_download_url": *"[^"]*"' | cut -d'"' -f4 \
@@ -68,14 +69,21 @@ jobs:
             curl -fsSL -o makerom.zip "$url"
             unzip -o makerom.zip -d makerom-bin
             install -m 755 "$(find makerom-bin -type f -name makerom | head -n 1)" /usr/local/bin/makerom
-          else
-            echo "No prebuilt makerom found, building it from source"
+            # The prebuilt file may need a newer glibc than this container has. Check that it really runs.
+            if makerom -version > /dev/null 2>&1; then
+              need_source=0
+            else
+              echo "The prebuilt makerom does not run here, so it will be built from source."
+              rm -f /usr/local/bin/makerom
+            fi
+          fi
+          if [ "$need_source" = "1" ]; then
             git clone --depth 1 https://github.com/3DSGuy/Project_CTR.git
             make -C Project_CTR/makerom deps
             make -C Project_CTR/makerom -j"$(nproc)"
-            install -m 755 "$(find Project_CTR/makerom -type f -name makerom | head -n 1)" /usr/local/bin/makerom
+            install -m 755 "$(find Project_CTR/makerom -type f -name makerom -perm -u+x | head -n 1)" /usr/local/bin/makerom
           fi
-          makerom -version || true
+          makerom -version
 
       - name: Install bannertool
         env:
