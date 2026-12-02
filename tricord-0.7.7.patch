@@ -485,11 +485,12 @@ diff -ruN /tmp/orig/TriCord-0.6.1/include/ui/server_list_screen.h TriCord-0.6.1/
  	// Threads only sync to user accounts once the guild is subscribed to, and a
 diff -ruN /tmp/orig/TriCord-0.6.1/include/ui/status_dot.h TriCord-0.6.1/include/ui/status_dot.h
 --- a/TriCord-0.6.1/include/ui/status_dot.h	1970-01-01 00:00:00.000000000 +0000
-+++ b/TriCord-0.6.1/include/ui/status_dot.h	2026-12-01 21:10:20.295973985 +0000
-@@ -0,0 +1,50 @@
++++ b/TriCord-0.6.1/include/ui/status_dot.h	2026-12-02 03:17:23.459124205 +0000
+@@ -0,0 +1,51 @@
 +#ifndef STATUS_DOT_H
 +#define STATUS_DOT_H
 +
++#include "core/i18n.h"
 +#include "discord/types.h"
 +#include "ui/screen_manager.h"
 +#include <string>
