@@ -22,8 +22,8 @@ diff -ruN a/TriCord/README.md b/TriCord/README.md
  - Start: Exit the app | Select: Open the hamburger menu | L+R: Toggle Debug Log | R+L: Toggle Stats Overlay
 diff -ruN a/TriCord/include/core/config.h b/TriCord/include/core/config.h
 --- a/TriCord/include/core/config.h	2026-11-03 14:54:21.000000000 +0000
-+++ b/TriCord/include/core/config.h	2026-12-26 04:09:51.072732506 +0000
-@@ -116,6 +116,22 @@
++++ b/TriCord/include/core/config.h	2026-12-26 23:03:50.181370303 +0000
+@@ -116,6 +116,24 @@
  	void setTypingIndicatorEnabled(bool enabled);
  	bool isNotificationSoundEnabled() const { return notificationSound; }
  	void setNotificationSoundEnabled(bool enabled);
@@ -33,6 +33,8 @@ diff -ruN a/TriCord/include/core/config.h b/TriCord/include/core/config.h
 +	void setNotificationLedEnabled(bool enabled);
 +	int getNotificationLedLength() const { return notificationLedLength; }
 +	void setNotificationLedLength(int length);
++	int getKeyboardTheme() const { return keyboardTheme; }
++	void setKeyboardTheme(int theme);
 +	bool isCustomKeyboardEnabled() const { return customKeyboardEnabled; }
 +	void setCustomKeyboardEnabled(bool enabled);
 +	bool isNewsNotifyEnabled() const { return newsNotifyEnabled; }
@@ -46,7 +48,7 @@ diff -ruN a/TriCord/include/core/config.h b/TriCord/include/core/config.h
  	bool isFileLoggingEnabled() const { return fileLoggingEnabled; }
  	void setFileLoggingEnabled(bool enabled);
  
-@@ -150,6 +166,13 @@
+@@ -150,6 +168,14 @@
  	int themeType;
  	bool typingIndicatorEnabled;
  	bool notificationSound;
@@ -55,6 +57,7 @@ diff -ruN a/TriCord/include/core/config.h b/TriCord/include/core/config.h
 +	bool imeConvertEnabled = false;
 +	bool newsNotifyEnabled = false;
 +	bool customKeyboardEnabled = true;
++	int keyboardTheme = 0;
 +	int newsBatch = 1;
 +	int notificationLedLength;
  	bool fileLoggingEnabled;
@@ -429,8 +432,8 @@ diff -ruN a/TriCord/include/ui/calculator.h b/TriCord/include/ui/calculator.h
 +#endif // CALCULATOR_H
 diff -ruN a/TriCord/include/ui/custom_keyboard.h b/TriCord/include/ui/custom_keyboard.h
 --- a/TriCord/include/ui/custom_keyboard.h	1970-01-01 00:00:00.000000000 +0000
-+++ b/TriCord/include/ui/custom_keyboard.h	2026-12-26 04:09:51.071535388 +0000
-@@ -0,0 +1,158 @@
++++ b/TriCord/include/ui/custom_keyboard.h	2026-12-26 09:53:53.213812516 +0000
+@@ -0,0 +1,173 @@
 +#ifndef CUSTOM_KEYBOARD_H
 +#define CUSTOM_KEYBOARD_H
 +
@@ -465,13 +468,14 @@ diff -ruN a/TriCord/include/ui/custom_keyboard.h b/TriCord/include/ui/custom_key
 +	void cancel();
 +
 +  private:
-+	enum class Mode { KANA, ABC, SYM };
++	enum class Mode { ROMAJI, ABC, SYM };
 +	enum class Act {
 +		CHAR_KANA,   // goes into the reading
 +		CHAR_DIRECT, // goes straight into the text
++		ROMA,        // a letter typed as romaji
 +		MODE,
 +		SHIFT,
-+		DAKUTEN,
++		SYMBOLS,
 +		CONVERT,
 +		DELETE_KEY,
 +		NEWLINE,
@@ -501,6 +505,7 @@ diff -ruN a/TriCord/include/ui/custom_keyboard.h b/TriCord/include/ui/custom_key
 +	};
 +	struct Line {
 +		std::vector<Piece> pieces;
++		int startIndex = 0; // index (in characters, of before + after) of the first character on this line
 +	};
 +
 +	struct LookupJob {
@@ -520,14 +525,20 @@ diff -ruN a/TriCord/include/ui/custom_keyboard.h b/TriCord/include/ui/custom_key
 +	int maxLength;
 +	std::string confirmLabel;
 +
-+	std::string committed;
++	// The text is `before` + what is being composed + `after`; the cursor sits between them.
++	std::string before;
++	std::string after;
 +	std::string reading;
++	// Romaji typed but not yet a kana ("k", "sh"); shown after the reading.
++	std::string roma;
 +	bool converting = false;
 +	std::vector<Segment> segments;
 +	int focus = 0;
 +	int candidateStart = 0;
 +
-+	Mode mode = Mode::KANA;
++	Mode mode = Mode::ROMAJI;
++	// The letter mode the symbols key returns to.
++	Mode lastLetterMode = Mode::ROMAJI;
 +	bool shift = false;
 +
 +	bool finished = false;
@@ -549,6 +560,9 @@ diff -ruN a/TriCord/include/ui/custom_keyboard.h b/TriCord/include/ui/custom_key
 +	bool textDirty = true;
 +	float caretX = 0.0f;
 +	int caretLine = 0;
++	int firstVisibleLine = 0;
++	int pressedBar = -1;
++	int padRepeatFrames = 0;
 +
 +	std::vector<CandidateRect> candidateRects;
 +	bool prevEnabled = false;
@@ -571,10 +585,14 @@ diff -ruN a/TriCord/include/ui/custom_keyboard.h b/TriCord/include/ui/custom_key
 +	void doDelete();
 +	void doEnter();
 +	void doNewline();
-+	void doDakuten();
++	void toggleSymbols();
 +	void cycleMode();
 +	void insertKana(const std::string &s);
++	void feedRoman(const std::string &s);
++	void flushRoma();
 +	void insertDirect(const std::string &s);
++	void moveCursor(int delta);
++	void placeCursor(int index);
 +	void moveFocus(int delta);
 +	void moveCandidate(int delta);
 +
@@ -1742,7 +1760,7 @@ diff -ruN a/TriCord/resources/TriCord.rsf b/TriCord/resources/TriCord.rsf
     - soc:U
 diff -ruN a/TriCord/romfs/lang/en_US.json b/TriCord/romfs/lang/en_US.json
 --- a/TriCord/romfs/lang/en_US.json	2026-11-03 14:54:21.000000000 +0000
-+++ b/TriCord/romfs/lang/en_US.json	2026-12-26 04:09:51.074761117 +0000
++++ b/TriCord/romfs/lang/en_US.json	2026-12-26 23:03:50.182382187 +0000
 @@ -68,7 +68,7 @@
      "login.field.phone_hint": "Tap to enter phone number",
      "login.generating": "Generating...",
@@ -1824,7 +1842,7 @@ diff -ruN a/TriCord/romfs/lang/en_US.json b/TriCord/romfs/lang/en_US.json
      "status.online": "Online",
      "theme.delete.desc": "This custom theme will be permanently\nremoved from your SD card.",
      "theme.delete.title": "Delete {0}?",
-@@ -275,5 +324,65 @@
+@@ -275,5 +324,71 @@
      "time.hours_ago": "h ago",
      "time.minutes_ago": "m ago",
      "time.more_than_30d": ">30d ago",
@@ -1865,6 +1883,8 @@ diff -ruN a/TriCord/romfs/lang/en_US.json b/TriCord/romfs/lang/en_US.json
 +    "kb.failed": "Could not convert ({0})",
 +    "kb.mode_sym": "Sym",
 +    "kb.mode_kana": "Kana",
++    "kb.mode_roma": "Roma",
++    "kb.symbols": "Sym",
 +    "kb.convert": "Convert",
 +    "kb.next": "Next",
 +    "kb.space": "Space",
@@ -1872,11 +1892,15 @@ diff -ruN a/TriCord/romfs/lang/en_US.json b/TriCord/romfs/lang/en_US.json
 +    "kb.newline": "Ret",
 +    "kb.commit": "OK",
 +    "kb.help1": "A: Convert / next candidate   B: Delete",
-+    "kb.help2": "X: Commit / Send   Y: Kana, ABC, Symbols",
-+    "kb.help3": "D-pad left/right: phrase   up/down: candidate",
++    "kb.help2": "X: Commit / Send   Y: Roma / ABC",
++    "kb.help3": "D-pad left/right, L/R: move cursor   Tap text: place cursor",
++    "kb.help5": "While converting: left/right phrase, up/down candidate",
 +    "kb.help4": "SELECT: Cancel",
++    "settings.keyboard_theme": "Keyboard Theme",
++    "settings.desc.keyboard_theme": "Colours of TriCord's own keyboard: light like the 3DS system keyboard, dark, or the same as the app theme.",
++    "settings.keyboard_theme.app": "Same as app",
 +    "settings.custom_keyboard": "TriCord Keyboard",
-+    "settings.desc.custom_keyboard": "Use TriCord's own keyboard (kana with Google conversion, ABC, symbols) instead of the 3DS system keyboard. Conversion needs the network.",
++    "settings.desc.custom_keyboard": "Use TriCord's own keyboard (romaji typing with Google conversion, ABC, symbols) instead of the 3DS system keyboard. Conversion needs the network.",
 +    "settings.news_test": "Send Test Notification",
 +    "settings.desc.news_test": "Adds one test entry to the HOME menu notification list right now and says whether it worked.",
 +    "news.test_ok": "Test notification added. Check HOME.",
@@ -1893,7 +1917,7 @@ diff -ruN a/TriCord/romfs/lang/en_US.json b/TriCord/romfs/lang/en_US.json
  }
 diff -ruN a/TriCord/romfs/lang/ja_JP.json b/TriCord/romfs/lang/ja_JP.json
 --- a/TriCord/romfs/lang/ja_JP.json	2026-11-03 14:54:21.000000000 +0000
-+++ b/TriCord/romfs/lang/ja_JP.json	2026-12-26 04:09:51.075023529 +0000
++++ b/TriCord/romfs/lang/ja_JP.json	2026-12-26 23:03:50.182632390 +0000
 @@ -148,7 +148,7 @@
      "message.ephemeral": "Only you can see this",
      "message.file": "[ファイル: {0}]",
@@ -1966,7 +1990,7 @@ diff -ruN a/TriCord/romfs/lang/ja_JP.json b/TriCord/romfs/lang/ja_JP.json
      "status.online": "オンライン",
      "theme.delete.desc": "このカスタムテーマをSDカードから\n完全に削除します。",
      "theme.delete.title": "{0}を削除しますか？",
-@@ -275,5 +324,65 @@
+@@ -275,5 +324,71 @@
      "time.hours_ago": "時間前",
      "time.minutes_ago": "分前",
      "time.more_than_30d": ">30日前",
@@ -2007,6 +2031,8 @@ diff -ruN a/TriCord/romfs/lang/ja_JP.json b/TriCord/romfs/lang/ja_JP.json
 +    "kb.failed": "変換できませんでした（{0}）",
 +    "kb.mode_sym": "記号",
 +    "kb.mode_kana": "かな",
++    "kb.mode_roma": "ローマ",
++    "kb.symbols": "記号",
 +    "kb.convert": "変換",
 +    "kb.next": "次候補",
 +    "kb.space": "空白",
@@ -2014,11 +2040,15 @@ diff -ruN a/TriCord/romfs/lang/ja_JP.json b/TriCord/romfs/lang/ja_JP.json
 +    "kb.newline": "改行",
 +    "kb.commit": "確定",
 +    "kb.help1": "A: 変換 / 次の候補　B: 削除",
-+    "kb.help2": "X: 確定 / 送信　Y: かな・ABC・記号",
-+    "kb.help3": "十字キー 左右: 文節　上下: 候補",
++    "kb.help2": "X: 確定 / 送信　Y: ローマ字・ABC切替",
++    "kb.help3": "十字キー左右・L/R: カーソル移動　文字をタップ: 位置指定",
++    "kb.help5": "変換中: 左右=文節　上下=候補",
 +    "kb.help4": "SELECT: キャンセル",
++    "settings.keyboard_theme": "キーボードのテーマ",
++    "settings.desc.keyboard_theme": "TriCord自作キーボードの色です。3DS標準のような明るい色、ダーク、またはアプリのテーマと同じから選べます。",
++    "settings.keyboard_theme.app": "アプリと同じ",
 +    "settings.custom_keyboard": "TriCordキーボード",
-+    "settings.desc.custom_keyboard": "3DS標準のキーボードの代わりに、TriCord自作のキーボード（かな入力＋Google変換、ABC、記号）を使います。変換には通信が必要です。",
++    "settings.desc.custom_keyboard": "3DS標準のキーボードの代わりに、TriCord自作のキーボード（ローマ字入力＋Google変換、ABC、記号）を使います。変換には通信が必要です。",
 +    "settings.news_test": "テスト通知を送る",
 +    "settings.desc.news_test": "HOMEメニューのお知らせリストにテストを1件、今すぐ追加して、成功したかどうかを表示します。",
 +    "news.test_ok": "テスト通知を追加しました。HOMEを確認してください",
@@ -2035,7 +2065,7 @@ diff -ruN a/TriCord/romfs/lang/ja_JP.json b/TriCord/romfs/lang/ja_JP.json
  }
 diff -ruN a/TriCord/source/core/config.cpp b/TriCord/source/core/config.cpp
 --- a/TriCord/source/core/config.cpp	2026-11-03 14:54:21.000000000 +0000
-+++ b/TriCord/source/core/config.cpp	2026-12-26 04:09:51.073059183 +0000
++++ b/TriCord/source/core/config.cpp	2026-12-26 23:03:50.181786036 +0000
 @@ -23,7 +23,7 @@
  
  Config::Config()
@@ -2045,7 +2075,7 @@ diff -ruN a/TriCord/source/core/config.cpp b/TriCord/source/core/config.cpp
        showServerIcons(true), showHiddenChannels(false), micVolume(100), customThemeEnabled(false),
        selectedThemeName("") {
  	customTheme = getDarkPreset();
-@@ -221,6 +221,27 @@
+@@ -221,6 +221,30 @@
  			if (doc.HasMember("notification_sound") && doc["notification_sound"].IsBool()) {
  				notificationSound = doc["notification_sound"].GetBool();
  			}
@@ -2054,6 +2084,9 @@ diff -ruN a/TriCord/source/core/config.cpp b/TriCord/source/core/config.cpp
 +			}
 +			if (doc.HasMember("notification_led_length") && doc["notification_led_length"].IsInt()) {
 +				notificationLedLength = std::clamp(doc["notification_led_length"].GetInt(), 0, 2);
++			}
++			if (doc.HasMember("keyboard_theme") && doc["keyboard_theme"].IsInt()) {
++				keyboardTheme = std::clamp(doc["keyboard_theme"].GetInt(), 0, 2);
 +			}
 +			if (doc.HasMember("custom_keyboard") && doc["custom_keyboard"].IsBool()) {
 +				customKeyboardEnabled = doc["custom_keyboard"].GetBool();
@@ -2073,7 +2106,7 @@ diff -ruN a/TriCord/source/core/config.cpp b/TriCord/source/core/config.cpp
  			if (doc.HasMember("file_logging") && doc["file_logging"].IsBool()) {
  				fileLoggingEnabled = doc["file_logging"].GetBool();
  			}
-@@ -281,6 +302,20 @@
+@@ -281,6 +305,22 @@
  	writer.Bool(typingIndicatorEnabled);
  	writer.Key("notification_sound");
  	writer.Bool(notificationSound);
@@ -2081,6 +2114,8 @@ diff -ruN a/TriCord/source/core/config.cpp b/TriCord/source/core/config.cpp
 +	writer.Bool(notificationLed);
 +	writer.Key("notification_led_length");
 +	writer.Int(notificationLedLength);
++	writer.Key("keyboard_theme");
++	writer.Int(keyboardTheme);
 +	writer.Key("custom_keyboard");
 +	writer.Bool(customKeyboardEnabled);
 +	writer.Key("news_notify");
@@ -2094,12 +2129,17 @@ diff -ruN a/TriCord/source/core/config.cpp b/TriCord/source/core/config.cpp
  	writer.Key("file_logging");
  	writer.Bool(fileLoggingEnabled);
  	writer.Key("disclaimer_accepted");
-@@ -362,6 +397,41 @@
+@@ -362,6 +402,46 @@
  	saveSettings();
  }
  
 +void Config::setNotificationLedEnabled(bool enabled) {
 +	notificationLed = enabled;
++	saveSettings();
++}
++
++void Config::setKeyboardTheme(int theme) {
++	keyboardTheme = std::clamp(theme, 0, 2);
 +	saveSettings();
 +}
 +
@@ -3862,10 +3902,11 @@ diff -ruN a/TriCord/source/ui/calculator.cpp b/TriCord/source/ui/calculator.cpp
 +} // namespace UI
 diff -ruN a/TriCord/source/ui/custom_keyboard.cpp b/TriCord/source/ui/custom_keyboard.cpp
 --- a/TriCord/source/ui/custom_keyboard.cpp	1970-01-01 00:00:00.000000000 +0000
-+++ b/TriCord/source/ui/custom_keyboard.cpp	2026-12-26 04:09:51.071825252 +0000
-@@ -0,0 +1,818 @@
++++ b/TriCord/source/ui/custom_keyboard.cpp	2026-12-26 23:03:50.180964305 +0000
+@@ -0,0 +1,1137 @@
 +#include "ui/custom_keyboard.h"
 +
++#include "core/config.h"
 +#include "core/i18n.h"
 +#include "log.h"
 +#include "ui/screen_manager.h"
@@ -3873,6 +3914,7 @@ diff -ruN a/TriCord/source/ui/custom_keyboard.cpp b/TriCord/source/ui/custom_key
 +
 +#include <citro2d.h>
 +#include <algorithm>
++#include <map>
 +#include <thread>
 +
 +namespace UI {
@@ -3880,18 +3922,23 @@ diff -ruN a/TriCord/source/ui/custom_keyboard.cpp b/TriCord/source/ui/custom_key
 +namespace {
 +
 +// Colours of the system keyboard, whatever theme the app uses.
-+u32 cBackground() { return C2D_Color32(226, 229, 234, 255); }
-+u32 cField() { return C2D_Color32(255, 255, 255, 255); }
-+u32 cBorder() { return C2D_Color32(168, 174, 184, 255); }
-+u32 cKey() { return C2D_Color32(255, 255, 255, 255); }
-+u32 cFunctionKey() { return C2D_Color32(198, 207, 222, 255); }
-+u32 cPressed() { return C2D_Color32(112, 166, 250, 255); }
-+u32 cLit() { return C2D_Color32(150, 190, 250, 255); }
-+u32 cText() { return C2D_Color32(40, 44, 52, 255); }
-+u32 cMuted() { return C2D_Color32(120, 126, 138, 255); }
-+u32 cAccent() { return C2D_Color32(52, 112, 224, 255); }
-+u32 cBar() { return C2D_Color32(240, 243, 248, 255); }
-+u32 cError() { return C2D_Color32(200, 48, 48, 255); }
++// Set when a keyboard is created: true for the dark palette.
++bool gDark = false;
++
++u32 pick(u32 light, u32 dark) { return gDark ? dark : light; }
++
++u32 cBackground() { return pick(C2D_Color32(226, 229, 234, 255), C2D_Color32(30, 31, 34, 255)); }
++u32 cField() { return pick(C2D_Color32(255, 255, 255, 255), C2D_Color32(43, 45, 49, 255)); }
++u32 cBorder() { return pick(C2D_Color32(168, 174, 184, 255), C2D_Color32(74, 77, 84, 255)); }
++u32 cKey() { return pick(C2D_Color32(255, 255, 255, 255), C2D_Color32(56, 58, 64, 255)); }
++u32 cFunctionKey() { return pick(C2D_Color32(198, 207, 222, 255), C2D_Color32(44, 46, 51, 255)); }
++u32 cPressed() { return pick(C2D_Color32(112, 166, 250, 255), C2D_Color32(88, 101, 242, 255)); }
++u32 cLit() { return pick(C2D_Color32(150, 190, 250, 255), C2D_Color32(70, 80, 190, 255)); }
++u32 cText() { return pick(C2D_Color32(40, 44, 52, 255), C2D_Color32(219, 222, 225, 255)); }
++u32 cMuted() { return pick(C2D_Color32(120, 126, 138, 255), C2D_Color32(148, 155, 164, 255)); }
++u32 cAccent() { return pick(C2D_Color32(52, 112, 224, 255), C2D_Color32(88, 101, 242, 255)); }
++u32 cBar() { return pick(C2D_Color32(240, 243, 248, 255), C2D_Color32(35, 36, 40, 255)); }
++u32 cError() { return pick(C2D_Color32(200, 48, 48, 255), C2D_Color32(237, 66, 69, 255)); }
 +u32 cWhite() { return C2D_Color32(255, 255, 255, 255); }
 +
 +const float TEXT_SCALE = 0.5f;
@@ -3918,16 +3965,9 @@ diff -ruN a/TriCord/source/ui/custom_keyboard.cpp b/TriCord/source/ui/custom_key
 +const int MAX_CANDIDATES = 9;
 +const int DEFAULT_MAX_CHARS = 2000;
 +
-+// Gojuon grid, row by row; "" is an empty cell. Columns: a ka sa ta na ha ma ya ra wa.
-+const char *const KANA_GRID[5][10] = {
-+    {"あ", "か", "さ", "た", "な", "は", "ま", "や", "ら", "わ"},
-+    {"い", "き", "し", "ち", "に", "ひ", "み", "、", "り", "。"},
-+    {"う", "く", "す", "つ", "ぬ", "ふ", "む", "ゆ", "る", "ん"},
-+    {"え", "け", "せ", "て", "ね", "へ", "め", "！", "れ", "ー"},
-+    {"お", "こ", "そ", "と", "の", "ほ", "も", "よ", "ろ", "を"},
-+};
-+
 +const char *const ABC_ROWS[4] = {"1234567890", "qwertyuiop", "asdfghjkl", "zxcvbnm"};
++// The same letters in romaji mode, plus the long-vowel mark and the two commas.
++const char *const ROMA_ROWS[4] = {"1234567890", "qwertyuiop", "asdfghjkl-", "zxcvbnm,."};
 +
 +const char *const SYM_ROWS[4][10] = {
 +    {"!", "?", ".", ",", ":", ";", "'", "\"", "-", "_"},
@@ -3936,14 +3976,87 @@ diff -ruN a/TriCord/source/ui/custom_keyboard.cpp b/TriCord/source/ui/custom_key
 +    {"。", "、", "「", "」", "・", "…", "〜", "！", "？", "|"},
 +};
 +
-+// Pressing the dakuten key walks through one of these, starting from the letter that is typed.
-+const std::vector<std::vector<std::string>> CYCLES = {
-+    {"か", "が"}, {"き", "ぎ"}, {"く", "ぐ"}, {"け", "げ"}, {"こ", "ご"}, {"さ", "ざ"}, {"し", "じ"},
-+    {"す", "ず"}, {"せ", "ぜ"}, {"そ", "ぞ"}, {"た", "だ"}, {"ち", "ぢ"}, {"つ", "っ", "づ"}, {"て", "で"},
-+    {"と", "ど"}, {"は", "ば", "ぱ"}, {"ひ", "び", "ぴ"}, {"ふ", "ぶ", "ぷ"}, {"へ", "べ", "ぺ"},
-+    {"ほ", "ぼ", "ぽ"}, {"あ", "ぁ"}, {"い", "ぃ"}, {"う", "ぅ", "ゔ"}, {"え", "ぇ"}, {"お", "ぉ"},
-+    {"や", "ゃ"}, {"ゆ", "ゅ"}, {"よ", "ょ"}, {"わ", "ゎ"},
-+};
++// Romaji to kana, built once.
++const std::map<std::string, std::string> &romajiTable() {
++	static const std::map<std::string, std::string> table = [] {
++		std::map<std::string, std::string> t;
++		const char *vowels = "aiueo";
++		auto row = [&](const std::string &consonant, const std::vector<std::string> &kana) {
++			for (size_t i = 0; i < kana.size(); i++) {
++				t[consonant + vowels[i]] = kana[i];
++			}
++		};
++		t["a"] = "あ";
++		t["i"] = "い";
++		t["u"] = "う";
++		t["e"] = "え";
++		t["o"] = "お";
++		row("k", {"か", "き", "く", "け", "こ"});
++		row("g", {"が", "ぎ", "ぐ", "げ", "ご"});
++		row("s", {"さ", "し", "す", "せ", "そ"});
++		row("z", {"ざ", "じ", "ず", "ぜ", "ぞ"});
++		row("t", {"た", "ち", "つ", "て", "と"});
++		row("d", {"だ", "ぢ", "づ", "で", "ど"});
++		row("n", {"な", "に", "ぬ", "ね", "の"});
++		row("h", {"は", "ひ", "ふ", "へ", "ほ"});
++		row("b", {"ば", "び", "ぶ", "べ", "ぼ"});
++		row("p", {"ぱ", "ぴ", "ぷ", "ぺ", "ぽ"});
++		row("m", {"ま", "み", "む", "め", "も"});
++		row("r", {"ら", "り", "る", "れ", "ろ"});
++		row("w", {"わ", "うぃ", "う", "うぇ", "を"});
++		row("f", {"ふぁ", "ふぃ", "ふ", "ふぇ", "ふぉ"});
++		row("v", {"ゔぁ", "ゔぃ", "ゔ", "ゔぇ", "ゔぉ"});
++		row("x", {"ぁ", "ぃ", "ぅ", "ぇ", "ぉ"});
++		row("l", {"ぁ", "ぃ", "ぅ", "ぇ", "ぉ"});
++		t["ya"] = "や";
++		t["yu"] = "ゆ";
++		t["yo"] = "よ";
++		t["ye"] = "いぇ";
++		t["shi"] = "し";
++		t["chi"] = "ち";
++		t["tsu"] = "つ";
++		t["ji"] = "じ";
++		t["xtu"] = "っ";
++		t["ltu"] = "っ";
++		t["xtsu"] = "っ";
++		t["ltsu"] = "っ";
++		t["xwa"] = "ゎ";
++		t["lwa"] = "ゎ";
++		t["xya"] = "ゃ";
++		t["xyu"] = "ゅ";
++		t["xyo"] = "ょ";
++		t["lya"] = "ゃ";
++		t["lyu"] = "ゅ";
++		t["lyo"] = "ょ";
++		t["n'"] = "ん";
++		// Contracted sounds: the consonant, the kana before the small ya / yu / yo, and the small kana.
++		struct Youon {
++			const char *consonant;
++			const char *base;
++		};
++		const Youon youon[] = {{"ky", "き"}, {"gy", "ぎ"}, {"sh", "し"}, {"sy", "し"}, {"j", "じ"}, {"jy", "じ"},
++		                       {"zy", "じ"}, {"ch", "ち"}, {"cy", "ち"}, {"ty", "ち"}, {"dy", "ぢ"}, {"ny", "に"},
++		                       {"hy", "ひ"}, {"by", "び"}, {"py", "ぴ"}, {"my", "み"}, {"ry", "り"}};
++		const char *smalls[] = {"ゃ", "ぃ", "ゅ", "ぇ", "ょ"};
++		for (const Youon &y : youon) {
++			for (int i = 0; i < 5; i++) {
++				// "ja" is じゃ but "ji" is plain じ, which is already in the table.
++				if (i == 1) {
++					continue;
++				}
++				t[std::string(y.consonant) + vowels[i]] = std::string(y.base) + smalls[i];
++			}
++		}
++		t["thi"] = "てぃ";
++		t["dhi"] = "でぃ";
++		t["twu"] = "とぅ";
++		t["dwu"] = "どぅ";
++		return t;
++	}();
++	return table;
++}
++
++bool isVowelChar(char c) { return c == 'a' || c == 'i' || c == 'u' || c == 'e' || c == 'o'; }
 +
 +// The last character of a UTF-8 string, and the string without it.
 +size_t lastCharStart(const std::string &s) {
@@ -3984,17 +4097,22 @@ diff -ruN a/TriCord/source/ui/custom_keyboard.cpp b/TriCord/source/ui/custom_key
 +CustomKeyboard::CustomKeyboard(const std::string &hintText, const std::string &initialText, bool isMultiline,
 +                               int maxLen, const std::string &confirm)
 +    : hint(hintText), multiline(isMultiline), maxLength(maxLen > 0 ? maxLen : DEFAULT_MAX_CHARS),
-+      confirmLabel(confirm), committed(initialText) {}
++      confirmLabel(confirm), before(initialText) {
++	// 0 light, 1 dark, 2 the same as the app's theme (whose type 0 is dark).
++	const int choice = Config::getInstance().getKeyboardTheme();
++	gDark = (choice == 1) || (choice == 2 && Config::getInstance().getThemeType() == 0);
++}
 +
 +std::string CustomKeyboard::text() const {
-+	std::string content = committed;
++	std::string content = before;
 +	if (converting) {
 +		for (const Segment &s : segments) {
 +			content += s.candidates[s.selected];
 +		}
 +	} else {
-+		content += reading;
++		content += reading + roma;
 +	}
++	content += after;
 +	if (content.empty()) {
 +		return content;
 +	}
@@ -4029,13 +4147,15 @@ diff -ruN a/TriCord/source/ui/custom_keyboard.cpp b/TriCord/source/ui/custom_key
 +			}
 +		}
 +	};
-+	add(committed);
++	add(before);
++	add(after);
 +	if (converting) {
 +		for (const Segment &s : segments) {
 +			add(s.candidates[s.selected]);
 +		}
 +	} else {
 +		add(reading);
++		add(roma);
 +	}
 +	return count;
 +}
@@ -4047,7 +4167,7 @@ diff -ruN a/TriCord/source/ui/custom_keyboard.cpp b/TriCord/source/ui/custom_key
 +		return;
 +	}
 +	for (const Segment &s : segments) {
-+		committed += s.candidates[s.selected];
++		before += s.candidates[s.selected];
 +	}
 +	segments.clear();
 +	converting = false;
@@ -4057,8 +4177,17 @@ diff -ruN a/TriCord/source/ui/custom_keyboard.cpp b/TriCord/source/ui/custom_key
 +	textDirty = true;
 +}
 +
++void CustomKeyboard::flushRoma() {
++	// A lone "n" at the end of a word is ん; anything else half-typed is dropped.
++	if (roma == "n" || roma == "nn") {
++		reading += "ん";
++	}
++	roma.clear();
++}
++
 +void CustomKeyboard::commitReading() {
-+	committed += reading;
++	flushRoma();
++	before += reading;
 +	reading.clear();
 +	textDirty = true;
 +}
@@ -4066,7 +4195,7 @@ diff -ruN a/TriCord/source/ui/custom_keyboard.cpp b/TriCord/source/ui/custom_key
 +void CustomKeyboard::commitPending() {
 +	if (converting) {
 +		commitConversion();
-+	} else if (!reading.empty()) {
++	} else if (!reading.empty() || !roma.empty()) {
 +		commitReading();
 +	}
 +}
@@ -4113,6 +4242,7 @@ diff -ruN a/TriCord/source/ui/custom_keyboard.cpp b/TriCord/source/ui/custom_key
 +}
 +
 +void CustomKeyboard::startConversion() {
++	flushRoma();
 +	if (busy() || reading.empty() || converting) {
 +		return;
 +	}
@@ -4142,6 +4272,77 @@ diff -ruN a/TriCord/source/ui/custom_keyboard.cpp b/TriCord/source/ui/custom_key
 +	textDirty = true;
 +}
 +
++void CustomKeyboard::feedRoman(const std::string &s) {
++	if (busy()) {
++		return;
++	}
++	if (s == "-") {
++		flushRoma();
++		insertKana("ー");
++		return;
++	}
++	if (s == ",") {
++		insertDirect("、");
++		return;
++	}
++	if (s == ".") {
++		insertDirect("。");
++		return;
++	}
++	if (converting) {
++		commitConversion();
++	}
++	if (!canAdd()) {
++		return;
++	}
++	roma += s;
++	message.clear();
++	textDirty = true;
++
++	const auto &table = romajiTable();
++	while (!roma.empty()) {
++		// Doubled consonant: っ and carry on with the second.
++		if (roma.size() >= 2 && roma[0] == roma[1] && !isVowelChar(roma[0]) && roma[0] != 'n' && roma[0] != 'x' &&
++		    roma[0] != 'l') {
++			reading += "っ";
++			roma.erase(0, 1);
++			continue;
++		}
++		// "nn" waits for the next letter: before a vowel or y the second n belongs to it (こんにちは, おんな);
++		// before anything else, or at the end, "nn" is a single ん.
++		if (roma.size() >= 2 && roma[0] == 'n' && roma[1] == 'n') {
++			if (roma.size() == 2) {
++				break;
++			}
++			reading += "ん";
++			if (isVowelChar(roma[2]) || roma[2] == 'y') {
++				roma.erase(0, 1);
++			} else {
++				roma.erase(0, 2);
++			}
++			continue;
++		}
++		// "n" followed by something that cannot continue it is ん.
++		if (roma.size() >= 2 && roma[0] == 'n' && !isVowelChar(roma[1]) && roma[1] != 'y' && roma[1] != 'n' &&
++		    roma[1] != '\'') {
++			reading += "ん";
++			roma.erase(0, 1);
++			continue;
++		}
++		auto exact = table.find(roma);
++		if (exact != table.end()) {
++			reading += exact->second;
++			roma.clear();
++			break;
++		}
++		auto next = table.lower_bound(roma);
++		if (next != table.end() && next->first.compare(0, roma.size(), roma) == 0) {
++			break; // still on its way to something
++		}
++		roma.erase(0, 1); // cannot become anything: drop its first letter and look at the rest
++	}
++}
++
 +void CustomKeyboard::insertDirect(const std::string &s) {
 +	if (busy()) {
 +		return;
@@ -4150,7 +4351,7 @@ diff -ruN a/TriCord/source/ui/custom_keyboard.cpp b/TriCord/source/ui/custom_key
 +	if (!canAdd()) {
 +		return;
 +	}
-+	committed += s;
++	before += s;
 +	message.clear();
 +	textDirty = true;
 +}
@@ -4161,7 +4362,7 @@ diff -ruN a/TriCord/source/ui/custom_keyboard.cpp b/TriCord/source/ui/custom_key
 +	}
 +	if (converting) {
 +		moveCandidate(1);
-+	} else if (!reading.empty()) {
++	} else if (!reading.empty() || !roma.empty()) {
 +		startConversion();
 +	} else {
 +		insertDirect(" ");
@@ -4175,10 +4376,12 @@ diff -ruN a/TriCord/source/ui/custom_keyboard.cpp b/TriCord/source/ui/custom_key
 +	if (converting) {
 +		segments.clear();
 +		converting = false;
++	} else if (!roma.empty()) {
++		roma.pop_back();
 +	} else if (!reading.empty()) {
 +		reading.erase(lastCharStart(reading));
-+	} else if (!committed.empty()) {
-+		committed.erase(lastCharStart(committed));
++	} else if (!before.empty()) {
++		before.erase(lastCharStart(before));
 +	}
 +	message.clear();
 +	textDirty = true;
@@ -4190,7 +4393,7 @@ diff -ruN a/TriCord/source/ui/custom_keyboard.cpp b/TriCord/source/ui/custom_key
 +	}
 +	if (converting) {
 +		commitConversion();
-+	} else if (!reading.empty()) {
++	} else if (!reading.empty() || !roma.empty()) {
 +		commitReading();
 +	} else {
 +		finish(BUTTON_CONFIRM);
@@ -4204,31 +4407,89 @@ diff -ruN a/TriCord/source/ui/custom_keyboard.cpp b/TriCord/source/ui/custom_key
 +	insertDirect("\n");
 +}
 +
-+void CustomKeyboard::doDakuten() {
-+	if (busy() || converting || reading.empty()) {
-+		return;
-+	}
-+	const size_t start = lastCharStart(reading);
-+	const std::string last = reading.substr(start);
-+	for (const auto &cycle : CYCLES) {
-+		for (size_t i = 0; i < cycle.size(); i++) {
-+			if (cycle[i] == last) {
-+				reading.replace(start, std::string::npos, cycle[(i + 1) % cycle.size()]);
-+				textDirty = true;
-+				return;
-+			}
-+		}
-+	}
-+}
-+
 +void CustomKeyboard::cycleMode() {
 +	if (busy()) {
 +		return;
 +	}
 +	commitPending();
-+	mode = (mode == Mode::KANA) ? Mode::ABC : (mode == Mode::ABC) ? Mode::SYM : Mode::KANA;
++	// Romaji and ABC take turns; from the symbols it goes to the letters the other way round.
++	Mode target;
++	if (mode == Mode::ROMAJI) {
++		target = Mode::ABC;
++	} else if (mode == Mode::ABC) {
++		target = Mode::ROMAJI;
++	} else {
++		target = (lastLetterMode == Mode::ROMAJI) ? Mode::ABC : Mode::ROMAJI;
++	}
++	lastLetterMode = target;
++	mode = target;
 +	shift = false;
 +	layoutDirty = true;
++}
++
++void CustomKeyboard::toggleSymbols() {
++	if (busy()) {
++		return;
++	}
++	commitPending();
++	if (mode == Mode::SYM) {
++		mode = lastLetterMode;
++	} else {
++		lastLetterMode = mode;
++		mode = Mode::SYM;
++	}
++	shift = false;
++	layoutDirty = true;
++}
++
++namespace {
++// Byte length of the UTF-8 character that starts with this byte.
++size_t charLength(unsigned char lead) {
++	if (lead < 0x80) {
++		return 1;
++	}
++	if ((lead & 0xE0) == 0xC0) {
++		return 2;
++	}
++	if ((lead & 0xF0) == 0xE0) {
++		return 3;
++	}
++	return 4;
++}
++} // namespace
++
++void CustomKeyboard::moveCursor(int delta) {
++	if (busy()) {
++		return;
++	}
++	commitPending();
++	if (delta < 0 && !before.empty()) {
++		const size_t p = lastCharStart(before);
++		after.insert(0, before.substr(p));
++		before.erase(p);
++	} else if (delta > 0 && !after.empty()) {
++		const size_t len = std::min(after.size(), charLength((unsigned char)after[0]));
++		before += after.substr(0, len);
++		after.erase(0, len);
++	} else {
++		return;
++	}
++	textDirty = true;
++}
++
++void CustomKeyboard::placeCursor(int index) {
++	if (busy()) {
++		return;
++	}
++	commitPending();
++	const std::string all = before + after;
++	size_t offset = 0;
++	for (int i = 0; i < index && offset < all.size(); i++) {
++		offset += std::min(all.size() - offset, charLength((unsigned char)all[offset]));
++	}
++	before = all.substr(0, offset);
++	after = all.substr(offset);
++	textDirty = true;
 +}
 +
 +void CustomKeyboard::moveFocus(int delta) {
@@ -4267,6 +4528,9 @@ diff -ruN a/TriCord/source/ui/custom_keyboard.cpp b/TriCord/source/ui/custom_key
 +		insertDirect(v);
 +		break;
 +	}
++	case Act::ROMA:
++		feedRoman(key.value);
++		break;
 +	case Act::MODE:
 +		cycleMode();
 +		break;
@@ -4274,8 +4538,8 @@ diff -ruN a/TriCord/source/ui/custom_keyboard.cpp b/TriCord/source/ui/custom_key
 +		shift = !shift;
 +		layoutDirty = true;
 +		break;
-+	case Act::DAKUTEN:
-+		doDakuten();
++	case Act::SYMBOLS:
++		toggleSymbols();
 +		break;
 +	case Act::CONVERT:
 +		doConvert();
@@ -4302,21 +4566,20 @@ diff -ruN a/TriCord/source/ui/custom_keyboard.cpp b/TriCord/source/ui/custom_key
 +		keys.push_back({x, y, w, h, label, value, act, function, lit});
 +	};
 +
-+	const int rows = (mode == Mode::KANA) ? 6 : 5;
++	const int rows = 5;
 +	const float rowH = KEYS_H / rows;
 +	const float keyH = rowH - 2.0f;
 +	auto rowY = [&](int r) { return KEYS_Y + r * rowH; };
 +
-+	if (mode == Mode::KANA) {
-+		for (int r = 0; r < 5; r++) {
-+			for (int c = 0; c < 10; c++) {
-+				const std::string cell = KANA_GRID[r][c];
-+				if (cell.empty()) {
-+					continue;
-+				}
-+				const bool direct = (cell == "、" || cell == "。" || cell == "！");
-+				add(c * colW + 1.0f, rowY(r), colW - 2.0f, keyH, cell, cell, direct ? Act::CHAR_DIRECT : Act::CHAR_KANA,
-+				    direct);
++	if (mode == Mode::ROMAJI) {
++		for (int r = 0; r < 4; r++) {
++			const std::string row = ROMA_ROWS[r];
++			const float offset = (r == 3) ? colW * 0.5f : 0.0f;
++			for (size_t i = 0; i < row.size(); i++) {
++				std::string v(1, row[i]);
++				const bool digit = (r == 0);
++				add(offset + i * colW + 1.0f, rowY(r), colW - 2.0f, keyH, v, v, digit ? Act::CHAR_DIRECT : Act::ROMA,
++				    false);
 +			}
 +		}
 +	} else if (mode == Mode::ABC) {
@@ -4329,6 +4592,7 @@ diff -ruN a/TriCord/source/ui/custom_keyboard.cpp b/TriCord/source/ui/custom_key
 +				    false);
 +			}
 +		}
++		add(1.0f, rowY(3), colW * 1.5f - 2.0f, keyH, "Shift", "", Act::SHIFT, true, shift);
 +	} else {
 +		for (int r = 0; r < 4; r++) {
 +			for (int c = 0; c < 10; c++) {
@@ -4338,39 +4602,37 @@ diff -ruN a/TriCord/source/ui/custom_keyboard.cpp b/TriCord/source/ui/custom_key
 +		}
 +	}
 +
-+	// The bottom row of every mode.
-+	const int fr = rows - 1;
-+	const float y = rowY(fr);
-+	const std::string nextMode = (mode == Mode::KANA) ? "ABC" : (mode == Mode::ABC) ? TR("kb.mode_sym") : TR("kb.mode_kana");
-+	const bool pending = converting || !reading.empty();
++	// The bottom row is the same in every mode.
++	const float y = rowY(rows - 1);
++	Mode letterTarget;
++	if (mode == Mode::ROMAJI) {
++		letterTarget = Mode::ABC;
++	} else if (mode == Mode::ABC) {
++		letterTarget = Mode::ROMAJI;
++	} else {
++		letterTarget = (lastLetterMode == Mode::ROMAJI) ? Mode::ABC : Mode::ROMAJI;
++	}
++	const std::string modeLabel = (letterTarget == Mode::ABC) ? "ABC" : TR("kb.mode_roma");
++	const bool pending = converting || !reading.empty() || !roma.empty();
 +	const std::string enterLabel = pending ? TR("kb.commit") : (confirmLabel.empty() ? TR("common.send") : confirmLabel);
++	std::string spaceLabel = TR("kb.space");
++	if (converting) {
++		spaceLabel = TR("kb.next");
++	} else if (pending) {
++		spaceLabel = TR("kb.convert");
++	}
++
 +	float x = 1.0f;
 +	auto fn = [&](float units, const std::string &label, Act act, bool lit = false) {
 +		add(x, y, units * colW - 2.0f, keyH, label, "", act, true, lit);
 +		x += units * colW;
 +	};
-+
-+	if (mode == Mode::KANA) {
-+		fn(1.5f, nextMode, Act::MODE);
-+		fn(1.5f, "\xE5\xB0\x8F\xE3\x82\x9B\xE3\x82\x9C", Act::DAKUTEN); // 小゛゜
-+		fn(2.5f, converting ? TR("kb.next") : (reading.empty() ? TR("kb.space") : TR("kb.convert")), Act::CONVERT);
-+		fn(1.5f, TR("kb.delete"), Act::DELETE_KEY);
-+		fn(1.0f, multiline ? TR("kb.newline") : "", Act::NEWLINE);
-+		fn(2.0f, enterLabel, Act::ENTER, !pending);
-+	} else if (mode == Mode::ABC) {
-+		fn(1.5f, nextMode, Act::MODE);
-+		fn(1.5f, "Shift", Act::SHIFT, shift);
-+		fn(2.5f, TR("kb.space"), Act::CONVERT);
-+		fn(1.5f, TR("kb.delete"), Act::DELETE_KEY);
-+		fn(1.0f, multiline ? TR("kb.newline") : "", Act::NEWLINE);
-+		fn(2.0f, enterLabel, Act::ENTER, !pending);
-+	} else {
-+		fn(1.5f, nextMode, Act::MODE);
-+		fn(4.0f, TR("kb.space"), Act::CONVERT);
-+		fn(1.5f, TR("kb.delete"), Act::DELETE_KEY);
-+		fn(1.0f, multiline ? TR("kb.newline") : "", Act::NEWLINE);
-+		fn(2.0f, enterLabel, Act::ENTER, !pending);
-+	}
++	fn(1.5f, modeLabel, Act::MODE);
++	fn(1.5f, TR("kb.symbols"), Act::SYMBOLS, mode == Mode::SYM);
++	fn(2.5f, spaceLabel, Act::CONVERT);
++	fn(1.5f, TR("kb.delete"), Act::DELETE_KEY);
++	fn(1.0f, multiline ? TR("kb.newline") : "", Act::NEWLINE);
++	fn(2.0f, enterLabel, Act::ENTER, !pending);
 +}
 +
 +int CustomKeyboard::hitKey(int px, int py) const {
@@ -4396,17 +4658,22 @@ diff -ruN a/TriCord/source/ui/custom_keyboard.cpp b/TriCord/source/ui/custom_key
 +		int style;
 +	};
 +	std::vector<Run> runs;
-+	runs.push_back({committed, 0});
++	runs.push_back({before, 0});
 +	if (converting) {
 +		for (size_t i = 0; i < segments.size(); i++) {
 +			runs.push_back({segments[i].candidates[segments[i].selected], (int)i == focus ? 2 : 3});
 +		}
-+	} else if (!reading.empty()) {
-+		runs.push_back({reading, 1});
++	} else if (!reading.empty() || !roma.empty()) {
++		runs.push_back({reading + roma, 1});
 +	}
++	runs.push_back({after, 0});
 +
 +	float curX = 0.0f;
-+	for (const Run &run : runs) {
++	int index = 0; // characters of before + after placed so far
++	caretX = 0.0f;
++	caretLine = 0;
++	for (size_t r = 0; r < runs.size(); r++) {
++		const Run &run = runs[r];
 +		size_t cursor = 0;
 +		while (cursor < run.text.size()) {
 +			const size_t start = cursor;
@@ -4415,7 +4682,11 @@ diff -ruN a/TriCord/source/ui/custom_keyboard.cpp b/TriCord/source/ui/custom_key
 +				break;
 +			}
 +			if (cp == '\n') {
++				if (run.style == 0) {
++					index++;
++				}
 +				lines.push_back({});
++				lines.back().startIndex = index;
 +				curX = 0.0f;
 +				continue;
 +			}
@@ -4423,6 +4694,7 @@ diff -ruN a/TriCord/source/ui/custom_keyboard.cpp b/TriCord/source/ui/custom_key
 +			const float w = measureText(ch, TEXT_SCALE, TEXT_SCALE);
 +			if (curX + w > TEXT_W && curX > 0.0f) {
 +				lines.push_back({});
++				lines.back().startIndex = index;
 +				curX = 0.0f;
 +			}
 +			Line &line = lines.back();
@@ -4433,10 +4705,16 @@ diff -ruN a/TriCord/source/ui/custom_keyboard.cpp b/TriCord/source/ui/custom_key
 +				line.pieces.push_back({curX, ch, run.style, w});
 +			}
 +			curX += w;
++			if (run.style == 0) {
++				index++;
++			}
++		}
++		// The cursor is after the text before it, or after whatever is being composed.
++		if (r == 0 || run.style != 0) {
++			caretX = curX;
++			caretLine = (int)lines.size() - 1;
 +		}
 +	}
-+	caretX = curX;
-+	caretLine = (int)lines.size() - 1;
 +}
 +
 +void CustomKeyboard::layoutCandidates() {
@@ -4505,13 +4783,58 @@ diff -ruN a/TriCord/source/ui/custom_keyboard.cpp b/TriCord/source/ui/custom_key
 +			cancel();
 +			return;
 +		}
-+		if (converting && inRect(px, py, BAR_PREV_X, BAR_Y, BAR_BTN_W, BAR_H)) {
-+			if (prevEnabled) {
-+				candidateStart = std::max(0, candidateStart - std::max(1, (int)candidateRects.size()));
++		if (inRect(px, py, BAR_PREV_X, BAR_Y, BAR_BTN_W, BAR_H)) {
++			if (converting) {
++				if (prevEnabled) {
++					candidateStart = std::max(0, candidateStart - std::max(1, (int)candidateRects.size()));
++				}
++			} else {
++				pressedBar = 0;
++				moveCursor(-1);
 +			}
-+		} else if (converting && inRect(px, py, BAR_NEXT_X, BAR_Y, BAR_BTN_W, BAR_H)) {
-+			if (nextEnabled) {
-+				candidateStart = candidateRects.back().index + 1;
++		} else if (inRect(px, py, BAR_NEXT_X, BAR_Y, BAR_BTN_W, BAR_H)) {
++			if (converting) {
++				if (nextEnabled) {
++					candidateStart = candidateRects.back().index + 1;
++				}
++			} else {
++				pressedBar = 1;
++				moveCursor(1);
++			}
++		} else if (inRect(px, py, FIELD_X, FIELD_Y, FIELD_W, FIELD_H)) {
++			// Tapping the text puts the cursor there.
++			if (converting || !reading.empty() || !roma.empty()) {
++				commitPending();
++			} else if (!textDirty && !lines.empty()) {
++				const int total = (int)lines.size();
++				int li = firstVisibleLine + (int)((py - (FIELD_Y + 4.0f)) / LINE_H);
++				li = std::clamp(li, 0, total - 1);
++				const Line &line = lines[li];
++				int index = line.startIndex;
++				float acc = 0.0f;
++				const float tx = (float)px - TEXT_X;
++				bool done = false;
++				for (const Piece &piece : line.pieces) {
++					size_t cur = 0;
++					while (cur < piece.text.size()) {
++						const size_t st = cur;
++						Utils::Utf8::decodeNext(piece.text, cur);
++						if (cur <= st) {
++							break;
++						}
++						const float w = measureText(piece.text.substr(st, cur - st), TEXT_SCALE, TEXT_SCALE);
++						if (tx < acc + w / 2.0f) {
++							done = true;
++							break;
++						}
++						acc += w;
++						index++;
++					}
++					if (done) {
++						break;
++					}
++				}
++				placeCursor(index);
 +			}
 +		} else if (converting && py >= BAR_Y && py < BAR_Y + BAR_H) {
 +			for (const CandidateRect &r : candidateRects) {
@@ -4531,15 +4854,22 @@ diff -ruN a/TriCord/source/ui/custom_keyboard.cpp b/TriCord/source/ui/custom_key
 +			}
 +		}
 +	} else if (kHeld & KEY_TOUCH) {
-+		// Holding the delete key repeats it.
-+		if (pressedKey >= 0 && pressedKey < (int)keys.size() && keys[pressedKey].act == Act::DELETE_KEY) {
++		// Holding the delete key or a cursor arrow repeats it.
++		const bool deleteHeld =
++		    pressedKey >= 0 && pressedKey < (int)keys.size() && keys[pressedKey].act == Act::DELETE_KEY;
++		if (deleteHeld || pressedBar >= 0) {
 +			repeatFrames++;
 +			if (repeatFrames > 20 && repeatFrames % 3 == 0) {
-+				doDelete();
++				if (deleteHeld) {
++					doDelete();
++				} else {
++					moveCursor(pressedBar == 0 ? -1 : 1);
++				}
 +			}
 +		}
 +	} else {
 +		pressedKey = -1;
++		pressedBar = -1;
 +	}
 +
 +	if (kDown & KEY_A) {
@@ -4567,10 +4897,27 @@ diff -ruN a/TriCord/source/ui/custom_keyboard.cpp b/TriCord/source/ui/custom_key
 +		if (kDown & KEY_DDOWN) {
 +			moveCandidate(1);
 +		}
++		padRepeatFrames = 0;
++	} else {
++		// D-pad left/right and L/R move the cursor; holding repeats.
++		const u32 leftKeys = KEY_DLEFT | KEY_L;
++		const u32 rightKeys = KEY_DRIGHT | KEY_R;
++		const int dir = (kHeld & leftKeys) ? -1 : (kHeld & rightKeys) ? 1 : 0;
++		if (dir == 0) {
++			padRepeatFrames = 0;
++		} else if (kDown & (leftKeys | rightKeys)) {
++			padRepeatFrames = 0;
++			moveCursor(dir);
++		} else {
++			padRepeatFrames++;
++			if (padRepeatFrames > 20 && padRepeatFrames % 3 == 0) {
++				moveCursor(dir);
++			}
++		}
 +	}
 +
 +	// The bottom row follows the state (convert / next / commit labels).
-+	const bool pendingNow = converting || !reading.empty();
++	const bool pendingNow = converting || !reading.empty() || !roma.empty();
 +	if (pendingNow != lastPending || converting != lastConverting) {
 +		lastPending = pendingNow;
 +		lastConverting = converting;
@@ -4589,8 +4936,8 @@ diff -ruN a/TriCord/source/ui/custom_keyboard.cpp b/TriCord/source/ui/custom_key
 +	drawText(386.0f - cw, 12.0f, z + 0.01f, 0.45f, 0.45f, C2D_Color32(140, 146, 160, 255), counter);
 +
 +	const u32 help = C2D_Color32(140, 146, 160, 255);
-+	float y = 150.0f;
-+	const char *keysHelp[] = {"kb.help1", "kb.help2", "kb.help3", "kb.help4"};
++	float y = 140.0f;
++	const char *keysHelp[] = {"kb.help1", "kb.help2", "kb.help3", "kb.help5", "kb.help4"};
 +	for (const char *key : keysHelp) {
 +		drawText(14.0f, y, z + 0.01f, 0.42f, 0.42f, help, TR(key));
 +		y += 18.0f;
@@ -4614,12 +4961,20 @@ diff -ruN a/TriCord/source/ui/custom_keyboard.cpp b/TriCord/source/ui/custom_key
 +	drawRoundedRect(FIELD_X + 1.0f, FIELD_Y + 1.0f, z + 0.01f, FIELD_W - 2.0f, FIELD_H - 2.0f, 4.0f, cField());
 +
 +	const int total = (int)lines.size();
-+	const int firstLine = std::max(0, total - VISIBLE_LINES);
++	// Keep the cursor's line on screen.
++	if (caretLine < firstVisibleLine) {
++		firstVisibleLine = caretLine;
++	}
++	if (caretLine >= firstVisibleLine + VISIBLE_LINES) {
++		firstVisibleLine = caretLine - VISIBLE_LINES + 1;
++	}
++	firstVisibleLine = std::clamp(firstVisibleLine, 0, std::max(0, total - 1));
++	const int firstLine = firstVisibleLine;
 +	const float textTop = FIELD_Y + 4.0f;
-+	if (committed.empty() && reading.empty() && !converting) {
++	if (before.empty() && after.empty() && reading.empty() && roma.empty() && !converting) {
 +		drawText(TEXT_X, textTop, z + 0.02f, TEXT_SCALE, TEXT_SCALE, cMuted(), hint);
 +	}
-+	for (int i = firstLine; i < total; i++) {
++	for (int i = firstLine; i < std::min(total, firstLine + VISIBLE_LINES); i++) {
 +		const float ly = textTop + (i - firstLine) * LINE_H;
 +		for (const Piece &piece : lines[i].pieces) {
 +			const float px = TEXT_X + piece.x;
@@ -4644,11 +4999,14 @@ diff -ruN a/TriCord/source/ui/custom_keyboard.cpp b/TriCord/source/ui/custom_key
 +
 +	// Candidate bar.
 +	C2D_DrawRectSolid(0.0f, BAR_Y, z, 320.0f, BAR_H, cBar());
++	// The arrows page through candidates, or move the cursor when nothing is being converted.
++	const bool leftOn = converting ? prevEnabled : !before.empty();
++	const bool rightOn = converting ? nextEnabled : !after.empty();
++	drawKeyBox(BAR_PREV_X, BAR_Y + 1.0f, BAR_BTN_W, BAR_H - 2.0f, pressedBar == 0 ? cPressed() : cFunctionKey());
++	drawCentered(BAR_PREV_X, BAR_Y, BAR_BTN_W, BAR_H, "<", 0.5f, leftOn ? cText() : cBorder());
++	drawKeyBox(BAR_NEXT_X, BAR_Y + 1.0f, BAR_BTN_W, BAR_H - 2.0f, pressedBar == 1 ? cPressed() : cFunctionKey());
++	drawCentered(BAR_NEXT_X, BAR_Y, BAR_BTN_W, BAR_H, ">", 0.5f, rightOn ? cText() : cBorder());
 +	if (converting) {
-+		drawKeyBox(BAR_PREV_X, BAR_Y + 1.0f, BAR_BTN_W, BAR_H - 2.0f, cFunctionKey());
-+		drawCentered(BAR_PREV_X, BAR_Y, BAR_BTN_W, BAR_H, "<", 0.5f, prevEnabled ? cText() : cBorder());
-+		drawKeyBox(BAR_NEXT_X, BAR_Y + 1.0f, BAR_BTN_W, BAR_H - 2.0f, cFunctionKey());
-+		drawCentered(BAR_NEXT_X, BAR_Y, BAR_BTN_W, BAR_H, ">", 0.5f, nextEnabled ? cText() : cBorder());
 +		const int sel = segments[focus].selected;
 +		for (const CandidateRect &r : candidateRects) {
 +			const bool on = (r.index == sel);
@@ -4659,7 +5017,8 @@ diff -ruN a/TriCord/source/ui/custom_keyboard.cpp b/TriCord/source/ui/custom_key
 +			             on ? cWhite() : cText());
 +		}
 +	} else if (!message.empty()) {
-+		drawText(12.0f, BAR_Y + 5.0f, z + 0.02f, 0.45f, 0.45f, messageIsError ? cError() : cAccent(), message);
++		drawText(BAR_AREA_X + 4.0f, BAR_Y + 5.0f, z + 0.02f, 0.45f, 0.45f, messageIsError ? cError() : cAccent(),
++		         message);
 +	}
 +
 +	// Keys.
@@ -8053,14 +8412,40 @@ diff -ruN a/TriCord/source/ui/server_list_screen.cpp b/TriCord/source/ui/server_
  			drawRichText(nameX, dmY + dmHeight / 2.0f - 8.0f, 0.5f, 0.55f, 0.55f, dmColor,
 diff -ruN a/TriCord/source/ui/settings_screen.cpp b/TriCord/source/ui/settings_screen.cpp
 --- a/TriCord/source/ui/settings_screen.cpp	2026-11-03 14:54:21.000000000 +0000
-+++ b/TriCord/source/ui/settings_screen.cpp	2026-12-26 04:09:51.073367646 +0000
++++ b/TriCord/source/ui/settings_screen.cpp	2026-12-26 23:03:50.181916516 +0000
 @@ -1,4 +1,5 @@
  #include "ui/settings_screen.h"
 +#include "utils/news_notifier.h"
  #include "core/config.h"
  #include "core/i18n.h"
  #include "log.h"
-@@ -209,6 +210,97 @@
+@@ -136,6 +137,25 @@
+ 	theme.onUpdate = [](int val) { Config::getInstance().setThemeType(val); };
+ 	allItems.push_back(theme);
+ 
++	SettingItem keyboardTheme;
++	keyboardTheme.label = TR("settings.keyboard_theme");
++	keyboardTheme.description = TR("settings.desc.keyboard_theme");
++	keyboardTheme.type = SettingItemType::STEPPER;
++	keyboardTheme.value = Config::getInstance().getKeyboardTheme();
++	keyboardTheme.min = 0;
++	keyboardTheme.max = 2;
++	keyboardTheme.valueFormatter = [](int val) {
++		if (val == 0) {
++			return TR("settings.theme.light");
++		}
++		if (val == 1) {
++			return TR("settings.theme.dark");
++		}
++		return TR("settings.keyboard_theme.app");
++	};
++	keyboardTheme.onUpdate = [](int val) { Config::getInstance().setKeyboardTheme(val); };
++	allItems.push_back(keyboardTheme);
++
+ 	SettingItem customThemeManager;
+ 	customThemeManager.label = TR("settings.manage_themes");
+ 	customThemeManager.description = TR("settings.desc.manage_themes");
+@@ -209,6 +229,97 @@
  	notificationSound.onUpdate = [](int val) { Config::getInstance().setNotificationSoundEnabled(val == 1); };
  	allItems.push_back(notificationSound);
  
