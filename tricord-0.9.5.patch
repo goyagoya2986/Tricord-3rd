@@ -9287,8 +9287,8 @@ diff -ruN a/TriCord/source/ui/settings_screen.cpp b/TriCord/source/ui/settings_s
  	devSection.label = "Developer Options";
 diff -ruN a/TriCord/source/ui/video_player.cpp b/TriCord/source/ui/video_player.cpp
 --- a/TriCord/source/ui/video_player.cpp	1970-01-01 00:00:00.000000000 +0000
-+++ b/TriCord/source/ui/video_player.cpp	2027-01-01 00:53:01.823936503 +0000
-@@ -0,0 +1,328 @@
++++ b/TriCord/source/ui/video_player.cpp	2027-01-01 10:28:00.661578475 +0000
+@@ -0,0 +1,373 @@
 +#include "ui/video_player.h"
 +#include "core/i18n.h"
 +#include "network/network_manager.h"
@@ -9309,7 +9309,8 @@ diff -ruN a/TriCord/source/ui/video_player.cpp b/TriCord/source/ui/video_player.
 +
 +bool opened = false, paused = false, mvdOn = false, texOn = false;
 +std::atomic<int> generation{0}, download{0}; // download: 0 waiting, 1 done, -1 failed
-+std::string path, error;
++std::string path, error, why; // why: the reason shown under the error
++int step = 1;                 // 2 when the picture is wider or taller than a texture (1024)
 +FILE *file = nullptr;
 +std::vector<u64> offsets;
 +std::vector<u32> sizes;
@@ -9352,13 +9353,24 @@ diff -ruN a/TriCord/source/ui/video_player.cpp b/TriCord/source/ui/video_player.
 +	Box stbl = child(child(mdia, "minf"), "stbl");
 +	Box stsd = child(stbl, "stsd");
 +	if (stsd.n < 16) return false;
++	Box hdlr = child(mdia, "hdlr");
++	if (hdlr.n < 12 || memcmp(hdlr.p + 8, "vide", 4)) return false; // not the picture track
 +	Box avc1 = child({stsd.p + 8, stsd.n - 8}, "avc1");
-+	if (avc1.n < 86) return false;
++	if (!avc1.p) avc1 = child({stsd.p + 8, stsd.n - 8}, "avc3");
++	if (avc1.n < 86) {
++		const std::string codec((const char *)stsd.p + 12, 4);
++		why = codec == "hvc1" || codec == "hev1" ? "H.265 (HEVC)" : "codec: " + codec;
++		return false;
++	}
 +	width = avc1.p[24] << 8 | avc1.p[25];
 +	height = avc1.p[26] << 8 | avc1.p[27];
 +	Box avcc = child({avc1.p + 78, avc1.n - 78}, "avcC");
 +	if (avcc.n < 7) return false;
 +
++	if (avcc.p[1] > 100) {
++		why = "H.264 10bit / 4:4:4";
++		return false;
++	}
 +	nalLength = (avcc.p[4] & 3) + 1;
 +	header.clear();
 +	size_t at = 5;
@@ -9455,39 +9467,64 @@ diff -ruN a/TriCord/source/ui/video_player.cpp b/TriCord/source/ui/video_player.
 +
 +bool start() {
 +	file = fopen(path.c_str(), "rb");
-+	if (!file || !readMp4()) return false;
++	if (!file) return false;
++	u8 magic[4] = {};
++	if (fread(magic, 1, 4, file) == 4 && be32(magic) == 0x1A45DFA3) {
++		why = "WebM";
++		return false;
++	}
++	if (!readMp4()) {
++		if (why.empty()) why = "MP4 format";
++		return false;
++	}
++	why = std::to_string(width) + "x" + std::to_string(height);
 +	codedW = (width + 15) & ~15;
 +	codedH = (height + 15) & ~15;
-+	if (codedW <= 0 || codedH <= 0 || codedW > 1024 || codedH > 1024 || codedW * codedH > 864 * 480) return false;
++	if (codedW <= 0 || codedH <= 0 || codedW > 1280 || codedH > 1280 || codedW * codedH > 1280 * 736) {
++		why += " (max 720p)";
++		return false;
++	}
++	step = codedW > 1024 || codedH > 1024 ? 2 : 1;
 +
 +	input = (u8 *)linearAlloc(kInputSize);
 +	output = (u16 *)linearAlloc(codedW * codedH * 2);
-+	if (!input || !output) return false;
++	if (!input || !output) {
++		why += " / memory";
++		return false;
++	}
 +	memset(output, 0, codedW * codedH * 2);
 +	GSPGPU_FlushDataCache(output, codedW * codedH * 2);
-+	if (R_FAILED(mvdstdInit(MVDMODE_VIDEOPROCESSING, MVD_INPUT_H264, MVD_OUTPUT_BGR565, MVD_DEFAULT_WORKBUF_SIZE, nullptr)))
++	if (R_FAILED(mvdstdInit(MVDMODE_VIDEOPROCESSING, MVD_INPUT_H264, MVD_OUTPUT_BGR565, MVD_DEFAULT_WORKBUF_SIZE, nullptr))) {
++		why += " / decoder init";
 +		return false;
++	}
 +	mvdOn = true;
 +	mvdstdGenerateDefaultConfig(&config, codedW, codedH, codedW, codedH, nullptr, (u32 *)output, nullptr);
 +
 +	int tw = 64, th = 64;
-+	while (tw < codedW) tw *= 2;
-+	while (th < codedH) th *= 2;
++	while (tw < codedW / step) tw *= 2;
++	while (th < codedH / step) th *= 2;
 +	if (!C3D_TexInit(&tex, tw, th, GPU_RGB565)) return false;
 +	texOn = true;
 +	C3D_TexSetFilter(&tex, GPU_LINEAR, GPU_LINEAR);
 +	memset(tex.data, 0, tex.size);
 +	C3D_TexFlush(&tex);
-+	sub = {(u16)width, (u16)height, 0.0f, 1.0f, (float)width / tw, 1.0f - (float)height / th};
++	sub = {(u16)(width / step), (u16)(height / step), 0.0f, 1.0f, (float)(width / step) / tw,
++	       1.0f - (float)(height / step) / th};
 +	frame = 0;
 +	nextAt = osGetTime();
 +	osSetSpeedupEnable(true);
-+	return process(header, false);
++	if (process(header, false)) return true;
++	why += " / decoder";
++	return false;
 +}
 +
 +bool decodeNext() {
 +	u32 n = sizes[frame];
-+	if (n == 0 || n > kInputSize) return false;
++	if (n == 0 || n > kInputSize) {
++		why += " / frame too large";
++		return false;
++	}
 +	Bytes raw(n), annexB;
 +	if (fseek(file, (long)offsets[frame], SEEK_SET) != 0 || fread(raw.data(), 1, n, file) != n) return false;
 +	frame++;
@@ -9498,16 +9535,19 @@ diff -ruN a/TriCord/source/ui/video_player.cpp b/TriCord/source/ui/video_player.
 +		addNal(annexB, raw.data() + at, len);
 +		at += len;
 +	}
-+	if (!process(annexB, true)) return false;
++	if (!process(annexB, true)) {
++		why += " / decode error";
++		return false;
++	}
 +
 +	// Copy the linear picture into the tiled (Morton order) texture.
 +	GSPGPU_InvalidateDataCache(output, codedW * codedH * 2);
 +	static const u8 mx[8] = {0, 1, 4, 5, 16, 17, 20, 21};
 +	u16 *dst = (u16 *)tex.data;
-+	for (int y = 0; y < height; y++) {
++	for (int y = 0; y < height / step; y++) {
 +		u16 *row = dst + (y >> 3) * 8 * tex.width;
-+		const u16 *src = output + y * codedW;
-+		for (int x = 0; x < width; x++) row[(x >> 3) * 64 + mx[x & 7] + mx[y & 7] * 2] = src[x];
++		const u16 *src = output + y * step * codedW;
++		for (int x = 0; x < width / step; x++) row[(x >> 3) * 64 + mx[x & 7] + mx[y & 7] * 2] = src[x * step];
 +	}
 +	C3D_TexFlush(&tex);
 +	return true;
@@ -9540,6 +9580,7 @@ diff -ruN a/TriCord/source/ui/video_player.cpp b/TriCord/source/ui/video_player.
 +	opened = true;
 +	paused = false;
 +	error.clear();
++	why.clear();
 +	download = 0;
 +	bool isNew = false;
 +	APT_CheckNew3DS(&isNew);
@@ -9604,15 +9645,19 @@ diff -ruN a/TriCord/source/ui/video_player.cpp b/TriCord/source/ui/video_player.
 +void drawTop() {
 +	C2D_DrawRectSolid(0, 0, 0.9f, 400, 240, C2D_Color32(0, 0, 0, 255));
 +	if (!texOn) return;
-+	float s = 400.0f / width;
-+	if (240.0f / height < s) s = 240.0f / height;
++	const float w = width / step, h = height / step;
++	float s = 400.0f / w;
++	if (240.0f / h < s) s = 240.0f / h;
 +	C2D_Image image = {&tex, &sub};
-+	C2D_DrawImageAt(image, (400 - width * s) / 2, (240 - height * s) / 2, 0.95f, nullptr, s, s);
++	C2D_DrawImageAt(image, (400 - w * s) / 2, (240 - h * s) / 2, 0.95f, nullptr, s, s);
 +}
 +
 +void drawBottom() {
 +	std::string text = !error.empty() ? error : !file ? TR("video.loading") : TR("video.hint");
 +	drawText(20.0f, 100.0f, 0.5f, 0.5f, 0.5f, ScreenManager::colorText(), text);
++	if (!error.empty() && !why.empty()) {
++		drawText(20.0f, 125.0f, 0.5f, 0.5f, 0.5f, ScreenManager::colorTextMuted(), why);
++	}
 +}
 +
 +} // namespace Video
