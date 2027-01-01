@@ -3541,16 +3541,17 @@ diff -ruN a/TriCord/source/discord/mention_inbox.cpp b/TriCord/source/discord/me
 +} // namespace Discord
 diff -ruN a/TriCord/source/discord/voice_client.cpp b/TriCord/source/discord/voice_client.cpp
 --- a/TriCord/source/discord/voice_client.cpp	2027-01-01 00:42:34.464525162 +0000
-+++ b/TriCord/source/discord/voice_client.cpp	2027-01-01 09:36:29.736445023 +0000
-@@ -7,6 +7,7 @@
++++ b/TriCord/source/discord/voice_client.cpp	2027-01-01 10:03:17.959796429 +0000
+@@ -7,6 +7,8 @@
  #include "utils/sound_player.h"
  #include "utils/worker_thread.h"
  
++#include <cerrno>
 +#include <cmath>
  #include <3ds.h>
  #include <algorithm>
  #include <arpa/inet.h>
-@@ -104,6 +105,7 @@
+@@ -104,6 +106,7 @@
  }
  
  void VoiceClient::connect(const std::string &guild, const std::string &channel, bool ringRecipients) {
@@ -3558,7 +3559,7 @@ diff -ruN a/TriCord/source/discord/voice_client.cpp b/TriCord/source/discord/voi
  	disconnect();
  
  	svcGetThreadPriority(&callerPriority, CUR_THREAD_HANDLE);
-@@ -196,6 +198,8 @@
+@@ -196,6 +199,8 @@
  	capture.setVolume(Config::getInstance().getMicVolume());
  }
  
@@ -3567,7 +3568,22 @@ diff -ruN a/TriCord/source/discord/voice_client.cpp b/TriCord/source/discord/voi
  int VoiceClient::getMicVolume() const { return Config::getInstance().getMicVolume(); }
  
  void VoiceClient::setMuted(bool m) {
-@@ -924,7 +928,7 @@
+@@ -508,12 +513,14 @@
+ 
+ 		int ready = select(udpSocket + 1, &readSet, nullptr, nullptr, &timeout);
+ 		if (ready <= 0) {
++			Logger::log("[Voice] IP discovery try %d: select=%d errno=%d sock=%d", attempt + 1, ready, errno, udpSocket);
+ 			continue;
+ 		}
+ 
+ 		uint8_t response[128];
+ 		int received = recv(udpSocket, response, sizeof(response), 0);
+ 		if (received < (int)IP_DISCOVERY_SIZE) {
++			Logger::log("[Voice] IP discovery recv=%d errno=%d", received, errno);
+ 			continue;
+ 		}
+ 		if (response[0] != 0x00 || response[1] != 0x02) {
+@@ -924,7 +931,7 @@
  		}
  
  		// The echo canceller's residue must not count as the user speaking.
