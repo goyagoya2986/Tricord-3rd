@@ -8992,7 +8992,7 @@ diff -ruN a/TriCord/source/ui/screen_manager.cpp b/TriCord/source/ui/screen_mana
  void drawText(float x, float y, float z, float scaleX, float scaleY, u32 color, const std::string &rawText) {
 diff -ruN a/TriCord/source/ui/server_list_screen.cpp b/TriCord/source/ui/server_list_screen.cpp
 --- a/TriCord/source/ui/server_list_screen.cpp	2027-01-01 00:42:34.464773069 +0000
-+++ b/TriCord/source/ui/server_list_screen.cpp	2027-01-01 09:36:29.737011756 +0000
++++ b/TriCord/source/ui/server_list_screen.cpp	2027-01-01 09:40:34.528692964 +0000
 @@ -1,4 +1,6 @@
  #include "ui/server_list_screen.h"
 +#include "ui/forward_request.h"
@@ -9101,16 +9101,16 @@ diff -ruN a/TriCord/source/ui/server_list_screen.cpp b/TriCord/source/ui/server_
  					Discord::DiscordClient::getInstance().setSelectedChannelId(ch.id);
  					ScreenManager::getInstance().pushScreen(ScreenType::MESSAGES);
  				} else if (ch.type == 15) {
-@@ -1366,6 +1416,8 @@
+@@ -1366,7 +1416,7 @@
  					if (idle || voice.getChannelId() != ch.id) {
  						voice.connect(sm.getSelectedGuildId(), ch.id);
  					} else {
+-						voice.disconnect();
 +						CallScreen::open(); // tapped the call we are already in
-+					} else {
- 						voice.disconnect();
  					}
  				}
-@@ -1593,6 +1645,13 @@
+ 			}
+@@ -1593,6 +1643,13 @@
  				}
  			}
  
@@ -9124,7 +9124,7 @@ diff -ruN a/TriCord/source/ui/server_list_screen.cpp b/TriCord/source/ui/server_
  			float nameX = avatarX + avatarSize + 8.0f;
  			float nameLimit = 400.0f - nameX - 10.0f;
  			drawRichText(nameX, dmY + dmHeight / 2.0f - 8.0f, 0.5f, 0.55f, 0.55f, dmColor,
-@@ -2044,6 +2103,11 @@
+@@ -2044,6 +2101,11 @@
  		return VoicePopup::getInstance().handleTouch(touch, isDown, isHeld);
  	}
  
