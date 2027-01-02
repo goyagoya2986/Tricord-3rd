@@ -43,8 +43,8 @@ diff -ruN a/TriCord/README.md b/TriCord/README.md
  - Start: Exit the app | Select: Open the hamburger menu | L+R: Toggle Debug Log | R+L: Toggle Stats Overlay
 diff -ruN a/TriCord/include/core/config.h b/TriCord/include/core/config.h
 --- a/TriCord/include/core/config.h	2027-01-01 00:42:34.418642563 +0000
-+++ b/TriCord/include/core/config.h	2027-01-01 09:36:29.735042688 +0000
-@@ -116,6 +116,24 @@
++++ b/TriCord/include/core/config.h	2027-01-02 12:37:25.564257708 +0000
+@@ -116,6 +116,18 @@
  	void setTypingIndicatorEnabled(bool enabled);
  	bool isNotificationSoundEnabled() const { return notificationSound; }
  	void setNotificationSoundEnabled(bool enabled);
@@ -58,18 +58,12 @@ diff -ruN a/TriCord/include/core/config.h b/TriCord/include/core/config.h
 +	void setKeyboardTheme(int theme);
 +	bool isCustomKeyboardEnabled() const { return customKeyboardEnabled; }
 +	void setCustomKeyboardEnabled(bool enabled);
-+	bool isNewsNotifyEnabled() const { return newsNotifyEnabled; }
-+	void setNewsNotifyEnabled(bool enabled);
-+	int getNewsBatch() const { return newsBatch; }
-+	void setNewsBatch(int batch);
-+	bool isImeConvertEnabled() const { return imeConvertEnabled; }
-+	void setImeConvertEnabled(bool enabled);
 +	bool isDisguiseEnabled() const { return disguiseEnabled; }
 +	void setDisguiseEnabled(bool enabled);
  	bool isFileLoggingEnabled() const { return fileLoggingEnabled; }
  	void setFileLoggingEnabled(bool enabled);
  
-@@ -131,6 +149,8 @@
+@@ -131,6 +143,8 @@
  
  	int getMicVolume() const { return micVolume; }
  	void setMicVolume(int volumePercent);
@@ -78,22 +72,19 @@ diff -ruN a/TriCord/include/core/config.h b/TriCord/include/core/config.h
  
  	int getUserVolume(const std::string &userId) const;
  	void setUserVolume(const std::string &userId, int volumePercent);
-@@ -150,6 +170,14 @@
+@@ -150,6 +164,11 @@
  	int themeType;
  	bool typingIndicatorEnabled;
  	bool notificationSound;
 +	bool notificationLed;
 +	bool disguiseEnabled = true;
-+	bool imeConvertEnabled = false;
-+	bool newsNotifyEnabled = false;
 +	bool customKeyboardEnabled = true;
 +	int keyboardTheme = 0;
-+	int newsBatch = 1;
 +	int notificationLedLength;
  	bool fileLoggingEnabled;
  	bool disclaimerAccepted;
  	bool showAvatars;
-@@ -157,6 +185,7 @@
+@@ -157,6 +176,7 @@
  	bool showHiddenChannels;
  
  	int micVolume;
@@ -1570,8 +1561,8 @@ diff -ruN a/TriCord/include/utils/image_utils.h b/TriCord/include/utils/image_ut
  C3D_Tex *loadTextureFromMemory(const unsigned char *data, size_t size, int &outW, int &outH, bool noResize = false);
 diff -ruN a/TriCord/include/utils/ime_convert.h b/TriCord/include/utils/ime_convert.h
 --- a/TriCord/include/utils/ime_convert.h	1970-01-01 00:00:00.000000000 +0000
-+++ b/TriCord/include/utils/ime_convert.h	2027-01-01 00:42:38.120394778 +0000
-@@ -0,0 +1,28 @@
++++ b/TriCord/include/utils/ime_convert.h	2027-01-02 12:37:25.564477883 +0000
+@@ -0,0 +1,23 @@
 +#ifndef IME_CONVERT_H
 +#define IME_CONVERT_H
 +
@@ -1590,11 +1581,6 @@ diff -ruN a/TriCord/include/utils/ime_convert.h b/TriCord/include/utils/ime_conv
 +// Asks Google's public transliterate service about a hiragana reading. Blocks for up to a few seconds, so it belongs
 +// on a worker thread. On failure returns false and says why in `error`.
 +bool lookup(const std::string &reading, std::vector<Phrase> &phrases, std::string &error);
-+
-+// Experimental. Turns text that is only hiragana (with spaces and punctuation) into kanji-and-kana text, taking the
-+// first candidate of every phrase. Returns the text unchanged when it is not hiragana-only, or when anything goes
-+// wrong.
-+std::string convert(const std::string &text);
 +
 +} // namespace ImeConvert
 +} // namespace Utils
@@ -1622,55 +1608,6 @@ diff -ruN a/TriCord/include/utils/link_utils.h b/TriCord/include/utils/link_util
 +} // namespace Utils
 +
 +#endif // LINK_UTILS_H
-diff -ruN a/TriCord/include/utils/news_notifier.h b/TriCord/include/utils/news_notifier.h
---- a/TriCord/include/utils/news_notifier.h	1970-01-01 00:00:00.000000000 +0000
-+++ b/TriCord/include/utils/news_notifier.h	2027-01-01 00:42:38.120512128 +0000
-@@ -0,0 +1,45 @@
-+#ifndef NEWS_NOTIFIER_H
-+#define NEWS_NOTIFIER_H
-+
-+#include <mutex>
-+#include <string>
-+#include <vector>
-+
-+namespace Utils {
-+
-+// Collects direct messages and mentions and, once enough have piled up, adds ONE entry to the HOME menu's
-+// notification list that says who wrote and where. The app is suspended while HOME is shown, so this is a record
-+// for later, not an alert that reaches the person while away.
-+class NewsNotifier {
-+  public:
-+	static NewsNotifier &getInstance();
-+
-+	// Remembers one message. May post the entry when the batch is full. Safe to call from any thread.
-+	void add(bool direct, const std::string &who, const std::string &place, const std::string &preview);
-+	// Posts what is waiting, however little it is. Called when the app closes.
-+	void flush();
-+	void shutdown();
-+	// Adds one test entry right now, whatever the settings say. Returns true on success; otherwise `detail` says why.
-+	bool postTest(std::string &detail);
-+
-+  private:
-+	struct Item {
-+		bool direct;
-+		std::string who;
-+		std::string place;
-+		std::string preview;
-+	};
-+
-+	bool post(const std::vector<Item> &items);
-+	// The mutex must be held.
-+	bool postRaw(const std::string &title, const std::string &body, std::string &detail);
-+
-+	std::mutex mutex;
-+	std::vector<Item> pending;
-+	bool opened = false;
-+	bool failed = false;
-+};
-+
-+} // namespace Utils
-+
-+#endif // NEWS_NOTIFIER_H
 diff -ruN a/TriCord/include/utils/notification_led.h b/TriCord/include/utils/notification_led.h
 --- a/TriCord/include/utils/notification_led.h	1970-01-01 00:00:00.000000000 +0000
 +++ b/TriCord/include/utils/notification_led.h	2027-01-01 00:42:38.120536437 +0000
@@ -65536,7 +65473,7 @@ diff -ruN a/TriCord/resources/TriCord.rsf b/TriCord/resources/TriCord.rsf
      nfc: 0x0004013000004002
 diff -ruN a/TriCord/romfs/lang/en_US.json b/TriCord/romfs/lang/en_US.json
 --- a/TriCord/romfs/lang/en_US.json	2027-01-01 00:42:34.426911244 +0000
-+++ b/TriCord/romfs/lang/en_US.json	2027-01-02 02:45:18.391940180 +0000
++++ b/TriCord/romfs/lang/en_US.json	2027-01-02 12:37:25.566096201 +0000
 @@ -68,7 +68,7 @@
      "login.field.phone_hint": "Tap to enter phone number",
      "login.generating": "Generating...",
@@ -65651,7 +65588,7 @@ diff -ruN a/TriCord/romfs/lang/en_US.json b/TriCord/romfs/lang/en_US.json
      "status.online": "Online",
      "theme.delete.desc": "This custom theme will be permanently\nremoved from your SD card.",
      "theme.delete.title": "Delete {0}?",
-@@ -275,5 +357,71 @@
+@@ -275,5 +357,60 @@
      "time.hours_ago": "h ago",
      "time.minutes_ago": "m ago",
      "time.more_than_30d": ">30d ago",
@@ -65710,23 +65647,12 @@ diff -ruN a/TriCord/romfs/lang/en_US.json b/TriCord/romfs/lang/en_US.json
 +    "settings.keyboard_theme.app": "Same as app",
 +    "settings.custom_keyboard": "TriCord Keyboard",
 +    "settings.desc.custom_keyboard": "Use TriCord's own keyboard (romaji typing with Google conversion, ABC, symbols) instead of the 3DS system keyboard. Conversion needs the network.",
-+    "settings.news_test": "Send Test Notification",
-+    "settings.desc.news_test": "Adds one test entry to the HOME menu notification list right now and says whether it worked.",
-+    "news.test_ok": "Test notification added. Check HOME.",
-+    "news.test_failed": "Notification failed: {0}",
-+    "news.title": "TriCord: DM {0} / Mentions {1}",
-+    "settings.news": "HOME Notification List",
-+    "settings.desc.news": "Collects direct messages and mentions and adds one entry to the HOME menu notification list when enough have piled up (and when you quit), saying who wrote and where. It is a record for later: while HOME is open TriCord is paused and receives nothing.",
-+    "settings.news_batch": "Messages per entry",
-+    "settings.desc.news_batch": "How many direct messages and mentions are collected before one entry is added.",
-+    "settings.ime_convert": "Kana to Kanji (Google)",
-+    "settings.desc.ime_convert": "Experimental. A message typed only in hiragana is sent to Google to be converted to kanji, then the keyboard opens again so you can check it. Needs the network; if it fails the text is kept as typed. What you type is sent to Google.",
 +    "settings.disguise": "Calculator Switch",
 +    "settings.desc.disguise": "Press R and X together to swap the whole app for a calculator, and again to come back. While it is shown there are no toasts, sounds or lamp."
  }
 diff -ruN a/TriCord/romfs/lang/ja_JP.json b/TriCord/romfs/lang/ja_JP.json
 --- a/TriCord/romfs/lang/ja_JP.json	2027-01-01 00:42:34.426955440 +0000
-+++ b/TriCord/romfs/lang/ja_JP.json	2027-01-02 02:45:18.391751048 +0000
++++ b/TriCord/romfs/lang/ja_JP.json	2027-01-02 12:37:25.565469940 +0000
 @@ -148,7 +148,7 @@
      "message.ephemeral": "Only you can see this",
      "message.file": "[ファイル: {0}]",
@@ -65832,7 +65758,7 @@ diff -ruN a/TriCord/romfs/lang/ja_JP.json b/TriCord/romfs/lang/ja_JP.json
      "status.online": "オンライン",
      "theme.delete.desc": "このカスタムテーマをSDカードから\n完全に削除します。",
      "theme.delete.title": "{0}を削除しますか？",
-@@ -275,5 +357,71 @@
+@@ -275,5 +357,60 @@
      "time.hours_ago": "時間前",
      "time.minutes_ago": "分前",
      "time.more_than_30d": ">30日前",
@@ -65891,23 +65817,12 @@ diff -ruN a/TriCord/romfs/lang/ja_JP.json b/TriCord/romfs/lang/ja_JP.json
 +    "settings.keyboard_theme.app": "アプリと同じ",
 +    "settings.custom_keyboard": "TriCordキーボード",
 +    "settings.desc.custom_keyboard": "3DS標準のキーボードの代わりに、TriCord自作のキーボード（ローマ字入力＋Google変換、ABC、記号）を使います。変換には通信が必要です。",
-+    "settings.news_test": "テスト通知を送る",
-+    "settings.desc.news_test": "HOMEメニューのお知らせリストにテストを1件、今すぐ追加して、成功したかどうかを表示します。",
-+    "news.test_ok": "テスト通知を追加しました。HOMEを確認してください",
-+    "news.test_failed": "通知に失敗: {0}",
-+    "news.title": "TriCord: DM {0}件 / メンション {1}件",
-+    "settings.news": "HOMEのお知らせに記録",
-+    "settings.desc.news": "ダイレクトメッセージとメンションをためて、一定数になったとき（とアプリを閉じるとき）に、誰がどこで送ったかをHOMEメニューのお知らせリストに1件で追加します。あとで見返すための記録です。HOMEを開いている間はTriCordが止まるので、その間のメッセージは届きません。",
-+    "settings.news_batch": "お知らせ1件にまとめる数",
-+    "settings.desc.news_batch": "何件ためてからお知らせを1件追加するかを決めます。",
-+    "settings.ime_convert": "かな漢字変換（Google）",
-+    "settings.desc.ime_convert": "実験的な機能です。ひらがなだけで入力した文章をGoogleに送って漢字に変換し、確認できるようにキーボードをもう一度開きます。通信が必要で、失敗したら入力のまま送ります。入力した文章はGoogleに送られます。",
 +    "settings.disguise": "電卓に切り替え",
 +    "settings.desc.disguise": "RとXを同時に押すとアプリ全体が電卓に切り替わり、もう一度押すと戻ります。電卓の間は通知の表示・音・ランプが出ません。"
  }
 diff -ruN a/TriCord/source/core/config.cpp b/TriCord/source/core/config.cpp
 --- a/TriCord/source/core/config.cpp	2027-01-01 00:42:34.464398568 +0000
-+++ b/TriCord/source/core/config.cpp	2027-01-01 09:36:29.735573282 +0000
++++ b/TriCord/source/core/config.cpp	2027-01-02 12:37:25.562237263 +0000
 @@ -23,7 +23,7 @@
  
  Config::Config()
@@ -65917,7 +65832,7 @@ diff -ruN a/TriCord/source/core/config.cpp b/TriCord/source/core/config.cpp
        showServerIcons(true), showHiddenChannels(false), micVolume(100), customThemeEnabled(false),
        selectedThemeName("") {
  	customTheme = getDarkPreset();
-@@ -221,6 +221,30 @@
+@@ -221,6 +221,21 @@
  			if (doc.HasMember("notification_sound") && doc["notification_sound"].IsBool()) {
  				notificationSound = doc["notification_sound"].GetBool();
  			}
@@ -65933,22 +65848,13 @@ diff -ruN a/TriCord/source/core/config.cpp b/TriCord/source/core/config.cpp
 +			if (doc.HasMember("custom_keyboard") && doc["custom_keyboard"].IsBool()) {
 +				customKeyboardEnabled = doc["custom_keyboard"].GetBool();
 +			}
-+			if (doc.HasMember("news_notify") && doc["news_notify"].IsBool()) {
-+				newsNotifyEnabled = doc["news_notify"].GetBool();
-+			}
-+			if (doc.HasMember("news_batch") && doc["news_batch"].IsInt()) {
-+				newsBatch = std::clamp(doc["news_batch"].GetInt(), 0, 2);
-+			}
-+			if (doc.HasMember("ime_convert") && doc["ime_convert"].IsBool()) {
-+				imeConvertEnabled = doc["ime_convert"].GetBool();
-+			}
 +			if (doc.HasMember("disguise_enabled") && doc["disguise_enabled"].IsBool()) {
 +				disguiseEnabled = doc["disguise_enabled"].GetBool();
 +			}
  			if (doc.HasMember("file_logging") && doc["file_logging"].IsBool()) {
  				fileLoggingEnabled = doc["file_logging"].GetBool();
  			}
-@@ -242,6 +266,9 @@
+@@ -242,6 +257,9 @@
  			if (doc.HasMember("show_hidden_channels") && doc["show_hidden_channels"].IsBool()) {
  				showHiddenChannels = doc["show_hidden_channels"].GetBool();
  			}
@@ -65958,7 +65864,7 @@ diff -ruN a/TriCord/source/core/config.cpp b/TriCord/source/core/config.cpp
  			if (doc.HasMember("mic_volume") && doc["mic_volume"].IsInt()) {
  				micVolume = std::clamp(doc["mic_volume"].GetInt(), 0, 200);
  			}
-@@ -281,6 +308,22 @@
+@@ -281,6 +299,16 @@
  	writer.Bool(typingIndicatorEnabled);
  	writer.Key("notification_sound");
  	writer.Bool(notificationSound);
@@ -65970,18 +65876,12 @@ diff -ruN a/TriCord/source/core/config.cpp b/TriCord/source/core/config.cpp
 +	writer.Int(keyboardTheme);
 +	writer.Key("custom_keyboard");
 +	writer.Bool(customKeyboardEnabled);
-+	writer.Key("news_notify");
-+	writer.Bool(newsNotifyEnabled);
-+	writer.Key("news_batch");
-+	writer.Int(newsBatch);
-+	writer.Key("ime_convert");
-+	writer.Bool(imeConvertEnabled);
 +	writer.Key("disguise_enabled");
 +	writer.Bool(disguiseEnabled);
  	writer.Key("file_logging");
  	writer.Bool(fileLoggingEnabled);
  	writer.Key("disclaimer_accepted");
-@@ -295,6 +338,8 @@
+@@ -295,6 +323,8 @@
  	writer.Bool(showServerIcons);
  	writer.Key("show_hidden_channels");
  	writer.Bool(showHiddenChannels);
@@ -65990,7 +65890,7 @@ diff -ruN a/TriCord/source/core/config.cpp b/TriCord/source/core/config.cpp
  	writer.Key("mic_volume");
  	writer.Int(micVolume);
  	writer.Key("user_volumes");
-@@ -321,6 +366,12 @@
+@@ -321,6 +351,12 @@
  	saveSettings();
  }
  
@@ -66003,7 +65903,7 @@ diff -ruN a/TriCord/source/core/config.cpp b/TriCord/source/core/config.cpp
  void Config::setMicVolume(int volumePercent) {
  	std::lock_guard<std::recursive_mutex> lock(mutex);
  	micVolume = std::clamp(volumePercent, 0, 200);
-@@ -362,6 +413,46 @@
+@@ -362,6 +398,34 @@
  	saveSettings();
  }
  
@@ -66022,20 +65922,8 @@ diff -ruN a/TriCord/source/core/config.cpp b/TriCord/source/core/config.cpp
 +	saveSettings();
 +}
 +
-+void Config::setNewsNotifyEnabled(bool enabled) {
-+	newsNotifyEnabled = enabled;
-+	saveSettings();
-+}
 +
-+void Config::setNewsBatch(int batch) {
-+	newsBatch = std::clamp(batch, 0, 2);
-+	saveSettings();
-+}
 +
-+void Config::setImeConvertEnabled(bool enabled) {
-+	imeConvertEnabled = enabled;
-+	saveSettings();
-+}
 +
 +void Config::setDisguiseEnabled(bool enabled) {
 +	disguiseEnabled = enabled;
@@ -70967,14 +70855,8 @@ diff -ruN a/TriCord/source/ui/message_list_screen.cpp b/TriCord/source/ui/messag
 +} // namespace UI
 diff -ruN a/TriCord/source/ui/message_screen.cpp b/TriCord/source/ui/message_screen.cpp
 --- a/TriCord/source/ui/message_screen.cpp	2027-01-01 00:42:34.464714605 +0000
-+++ b/TriCord/source/ui/message_screen.cpp	2027-01-02 02:07:44.084516802 +0000
-@@ -1,4 +1,5 @@
- #include "ui/message_screen.h"
-+#include "utils/ime_convert.h"
- #include "core/config.h"
- #include "core/i18n.h"
- #include "discord/avatar_cache.h"
-@@ -6,16 +7,29 @@
++++ b/TriCord/source/ui/message_screen.cpp	2027-01-02 12:37:25.560447963 +0000
+@@ -6,16 +6,29 @@
  #include "discord/voice_client.h"
  #include "log.h"
  #include "ui/emoji_manager.h"
@@ -71004,7 +70886,7 @@ diff -ruN a/TriCord/source/ui/message_screen.cpp b/TriCord/source/ui/message_scr
  #include <citro2d.h>
  #include <cmath>
  #include <ctime>
-@@ -99,6 +113,18 @@
+@@ -99,6 +112,18 @@
  
  bool pollEnded(const Discord::Poll &poll);
  
@@ -71023,7 +70905,7 @@ diff -ruN a/TriCord/source/ui/message_screen.cpp b/TriCord/source/ui/message_scr
  static std::unordered_map<std::string, std::string> channelDrafts;
  
  constexpr float BLOCK_GAP = 4.0f;
-@@ -317,6 +343,14 @@
+@@ -317,6 +342,14 @@
        bottomMode(BottomScreenMode::TOPIC) {
  	emojiPicker = std::make_unique<EmojiPicker>();
  	emojiPicker->setOnEmojiSelected([this](const std::string &name) {
@@ -71038,7 +70920,7 @@ diff -ruN a/TriCord/source/ui/message_screen.cpp b/TriCord/source/ui/message_scr
  		if (selectedIndex < 0 || selectedIndex >= (int)messages.size()) {
  			return;
  		}
-@@ -331,13 +365,17 @@
+@@ -331,13 +364,17 @@
  		}
  		Discord::DiscordClient::getInstance().addReaction(this->channelId, msg.id, emoji);
  	});
@@ -71057,7 +70939,7 @@ diff -ruN a/TriCord/source/ui/message_screen.cpp b/TriCord/source/ui/message_scr
  	*aliveToken = false;
  	std::lock_guard<std::recursive_mutex> clientLock(Discord::DiscordClient::getInstance().getMutex());
  	std::lock_guard<std::recursive_mutex> lock(messageMutex);
-@@ -350,6 +388,7 @@
+@@ -350,6 +387,7 @@
  	Discord::DiscordClient::getInstance().setInteractionCallback(nullptr);
  	Discord::DiscordClient::getInstance().setModalCallback(nullptr);
  	Discord::DiscordClient::getInstance().setConnectionCallback(nullptr);
@@ -71065,7 +70947,7 @@ diff -ruN a/TriCord/source/ui/message_screen.cpp b/TriCord/source/ui/message_scr
  
  	embedHeightCache.clear();
  	revealedSpoilers.clear();
-@@ -357,11 +396,21 @@
+@@ -357,11 +395,21 @@
  }
  
  void MessageScreen::onEnter() {
@@ -71087,7 +70969,7 @@ diff -ruN a/TriCord/source/ui/message_screen.cpp b/TriCord/source/ui/message_scr
  	Discord::Channel channel = client.getChannel(channelId);
  	this->channelType = channel.type;
  	this->channelTopic = channel.topic;
-@@ -497,6 +546,30 @@
+@@ -497,6 +545,30 @@
  			}
  			isLoading = false;
  		});
@@ -71118,7 +71000,7 @@ diff -ruN a/TriCord/source/ui/message_screen.cpp b/TriCord/source/ui/message_scr
  	} else {
  		client.fetchMessagesAsync(channelId, 50,
  		                          [this, token = aliveToken](const std::vector<Discord::Message> &fetched) {
-@@ -587,6 +660,61 @@
+@@ -587,6 +659,61 @@
  	u32 kHeld = hidKeysHeld();
  	u32 kUp = hidKeysUp();
  
@@ -71180,7 +71062,7 @@ diff -ruN a/TriCord/source/ui/message_screen.cpp b/TriCord/source/ui/message_scr
  	if (VoicePopup::getInstance().isOpen()) {
  		if (VoicePopup::getInstance().handleKeys(kDown)) {
  			return;
-@@ -621,7 +749,8 @@
+@@ -621,7 +748,8 @@
  			bool handled = false;
  			if (!isMenuOpen && !isLoading) {
  				float reactBtnX = isScrollBtnVisible ? (btnX - btnW - 8.0f) : btnX;
@@ -71190,7 +71072,7 @@ diff -ruN a/TriCord/source/ui/message_screen.cpp b/TriCord/source/ui/message_scr
  
  				auto isTouched = [&](float x, float y, float w, float h) {
  					return touch.px >= x && touch.px <= x + w && touch.py >= y && touch.py <= y + h;
-@@ -635,7 +764,7 @@
+@@ -635,7 +763,7 @@
  						bottomMode = BottomScreenMode::EMOJI_PICKER;
  					}
  					handled = true;
@@ -71199,7 +71081,7 @@ diff -ruN a/TriCord/source/ui/message_screen.cpp b/TriCord/source/ui/message_scr
  					startCall();
  					handled = true;
  				}
-@@ -680,7 +809,7 @@
+@@ -680,7 +808,7 @@
  		}
  
  		// Leaving before the messages arrive still counts as having opened the channel.
@@ -71208,7 +71090,7 @@ diff -ruN a/TriCord/source/ui/message_screen.cpp b/TriCord/source/ui/message_scr
  			Discord::DiscordClient::getInstance().markChannelReadLatest(channelId, getLatestRealMessageId());
  		}
  
-@@ -770,6 +899,117 @@
+@@ -770,6 +898,117 @@
  			std::string action = menuActions[menuIndex];
  			isMenuOpen = false;
  
@@ -71326,7 +71208,7 @@ diff -ruN a/TriCord/source/ui/message_screen.cpp b/TriCord/source/ui/message_scr
  			if (action == "ToggleSpoiler") {
  				if (selectedIndex >= 0 && selectedIndex < (int)messages.size()) {
  					const std::string &id = messages[selectedIndex].id;
-@@ -1073,6 +1313,18 @@
+@@ -1073,6 +1312,18 @@
  			updateLock.lock();
  		}
  
@@ -71345,7 +71227,7 @@ diff -ruN a/TriCord/source/ui/message_screen.cpp b/TriCord/source/ui/message_scr
  		if ((kDown & KEY_X) && !(kHeld & KEY_SELECT) && !this->messages.empty()) {
  			if (selectedIndex >= 0 && selectedIndex < (int)this->messages.size()) {
  				showMessageOptions();
-@@ -1098,7 +1350,7 @@
+@@ -1098,7 +1349,7 @@
  		const float SCREEN_HEIGHT = 240.0f;
  		float maxScroll = std::max(0.0f, totalContentHeight - SCREEN_HEIGHT);
  		bool atBottom = (targetScrollY >= maxScroll - 5.0f);
@@ -71354,7 +71236,7 @@ diff -ruN a/TriCord/source/ui/message_screen.cpp b/TriCord/source/ui/message_scr
  			checkAndMarkChannelRead();
  		}
  		wasAtBottom = atBottom;
-@@ -2960,6 +3212,23 @@
+@@ -2960,6 +3211,23 @@
  	C2D_TargetClear(target, ScreenManager::colorBackground());
  	C2D_SceneBegin(target);
  
@@ -71378,7 +71260,7 @@ diff -ruN a/TriCord/source/ui/message_screen.cpp b/TriCord/source/ui/message_scr
  	const float SCREEN_HEIGHT = 240.0f;
  
  	if (isLoading) {
-@@ -3138,6 +3407,23 @@
+@@ -3138,6 +3406,23 @@
  void MessageScreen::renderBottom(C3D_RenderTarget *target) {
  	C2D_DrawRectSolid(0, 0, 0.0f, 320, 240, ScreenManager::colorBackgroundDark());
  
@@ -71402,7 +71284,7 @@ diff -ruN a/TriCord/source/ui/message_screen.cpp b/TriCord/source/ui/message_scr
  	if (bottomMode == BottomScreenMode::EMOJI_PICKER) {
  		std::lock_guard<std::recursive_mutex> lock(messageMutex);
  		const Discord::Message *activeMsg = nullptr;
-@@ -3202,6 +3488,24 @@
+@@ -3202,6 +3487,24 @@
  
  	drawRichText(headerX, 10.0f, 0.5f, 0.55f, 0.55f, ScreenManager::colorText(), truncatedChannelName);
  
@@ -71427,7 +71309,7 @@ diff -ruN a/TriCord/source/ui/message_screen.cpp b/TriCord/source/ui/message_scr
  	C2D_DrawRectSolid(10, 32, 0.5f, 320 - 20, 1, ScreenManager::colorSeparator());
  
  	std::vector<Discord::VoiceParticipant> participants = callParticipants();
-@@ -3242,26 +3546,71 @@
+@@ -3242,26 +3545,71 @@
  	bool canSend = canSendCached;
  
  	int hintsKey = (isMenuOpen ? 1 : 0) | (pollMode ? 2 : 0) | (isForumView ? 4 : 0) | (canSend ? 8 : 0) |
@@ -71508,7 +71390,7 @@ diff -ruN a/TriCord/source/ui/message_screen.cpp b/TriCord/source/ui/message_scr
  
  	auto typingUsers = Discord::DiscordClient::getInstance().getTypingUsers(channelId);
  	if (!typingUsers.empty()) {
-@@ -3280,7 +3629,8 @@
+@@ -3280,7 +3628,8 @@
  			typingText = TR("common.several_users_typing");
  		}
  
@@ -71518,7 +71400,7 @@ diff -ruN a/TriCord/source/ui/message_screen.cpp b/TriCord/source/ui/message_scr
  	}
  
  	const float SCREEN_HEIGHT = 240.0f;
-@@ -3394,41 +3744,668 @@
+@@ -3394,41 +3743,659 @@
  	}
  }
  
@@ -72204,20 +72086,11 @@ diff -ruN a/TriCord/source/ui/message_screen.cpp b/TriCord/source/ui/message_scr
 +
 +	KeyboardResult result = open(initialText);
 +
-+	// Experimental: hiragana-only text is converted, and the keyboard opens once more with the result so it can
-+	// be corrected before it is sent. Only for messages (the callers that give no label of their own).
-+	if (result.button == SWKBD_BUTTON_RIGHT && !result.text.empty() && confirmLabel.empty() &&
-+	    Config::getInstance().isImeConvertEnabled()) {
-+		const std::string converted = Utils::ImeConvert::convert(result.text);
-+		if (!converted.empty() && converted != result.text) {
-+			result = open(converted);
-+		}
-+	}
 +	return result;
  }
  
  void MessageScreen::showMessageOptions() {
-@@ -3458,6 +4435,10 @@
+@@ -3458,6 +4425,10 @@
  
  	bool canSend = client.canSendMessage(channelId);
  
@@ -72228,7 +72101,7 @@ diff -ruN a/TriCord/source/ui/message_screen.cpp b/TriCord/source/ui/message_scr
  	std::string formattedContent = msg.displayContent;
  	bool hasSpoiler =
  	    !formattedContent.empty() && UI::MarkdownRenderer::get(formattedContent, 350.0f, 0.4f)->hasSpoiler;
-@@ -3470,6 +4451,40 @@
+@@ -3470,6 +4441,40 @@
  		          revealedSpoilers.count(msg.id) ? "message.menu.hide_spoiler" : "message.menu.reveal_spoiler");
  	}
  
@@ -72269,7 +72142,7 @@ diff -ruN a/TriCord/source/ui/message_screen.cpp b/TriCord/source/ui/message_scr
  	if (msg.isEphemeral()) {
  		addOption("Dismiss", "message.menu.dismiss");
  	} else {
-@@ -3482,6 +4497,13 @@
+@@ -3482,6 +4487,13 @@
  
  		if (canSend) {
  			addOption("Reply", "message.menu.reply");
@@ -72283,7 +72156,7 @@ diff -ruN a/TriCord/source/ui/message_screen.cpp b/TriCord/source/ui/message_scr
  		}
  
  		if (isMine && canSend) {
-@@ -3536,6 +4558,53 @@
+@@ -3536,6 +4548,53 @@
  	menuIndex = 0;
  }
  
@@ -72337,7 +72210,7 @@ diff -ruN a/TriCord/source/ui/message_screen.cpp b/TriCord/source/ui/message_scr
  std::string MessageScreen::getLatestRealMessageId() const {
  	for (auto it = messages.rbegin(); it != messages.rend(); ++it) {
  		if (it->id.substr(0, 8) != "pending_" && !it->isEphemeral()) {
-@@ -3639,6 +4708,10 @@
+@@ -3639,6 +4698,10 @@
  			break;
  		}
  	}
@@ -72348,7 +72221,7 @@ diff -ruN a/TriCord/source/ui/message_screen.cpp b/TriCord/source/ui/message_scr
  	if (!found) {
  		this->messages.push_back(msg);
  		bool following = followsNewMessages();
-@@ -4011,17 +5084,23 @@
+@@ -4011,17 +5074,23 @@
  	drawOverlay(0.98f);
  
  	float menuW = 200.0f;
@@ -72376,7 +72249,7 @@ diff -ruN a/TriCord/source/ui/message_screen.cpp b/TriCord/source/ui/message_scr
  		drawPopupMenuItem(menuX + 5.0f, itemY, menuW - 10.0f, 22.0f, 0.995f, isSelected,
  		                  ScreenManager::colorSelection());
  
-@@ -4031,6 +5110,11 @@
+@@ -4031,6 +5100,11 @@
  
  		drawCenteredRichText(itemY + 4.0f, 0.996f, 0.5f, 0.5f, color, menuOptions[i], 400.0f);
  	}
@@ -72388,7 +72261,7 @@ diff -ruN a/TriCord/source/ui/message_screen.cpp b/TriCord/source/ui/message_scr
  }
  
  float MessageScreen::calculateEmbedHeight(const Discord::Embed &embed, float maxWidth) {
-@@ -4325,9 +5409,11 @@
+@@ -4325,9 +5399,11 @@
  		return;
  	}
  
@@ -72402,7 +72275,7 @@ diff -ruN a/TriCord/source/ui/message_screen.cpp b/TriCord/source/ui/message_scr
  
  	C3D_Tex *callTex = UI::ImageManager::getInstance().getLocalImage("romfs:/discord-icons/phone-call.png");
  	if (callTex) {
-@@ -4336,7 +5422,7 @@
+@@ -4336,7 +5412,7 @@
  		C2D_Image img = {callTex, &subtex};
  		C2D_ImageTint tint;
  		C2D_PlainImageTint(&tint, ScreenManager::colorText(), 1.0f);
@@ -72411,7 +72284,7 @@ diff -ruN a/TriCord/source/ui/message_screen.cpp b/TriCord/source/ui/message_scr
  		                iconSize / callTex->width, iconSize / callTex->height);
  	}
  }
-@@ -4467,7 +5553,8 @@
+@@ -4467,7 +5543,8 @@
  }
  
  void MessageScreen::catchUpMessages() {
@@ -72423,8 +72296,8 @@ diff -ruN a/TriCord/source/ui/message_screen.cpp b/TriCord/source/ui/message_scr
  
 diff -ruN a/TriCord/source/ui/screen_manager.cpp b/TriCord/source/ui/screen_manager.cpp
 --- a/TriCord/source/ui/screen_manager.cpp	2027-01-01 00:42:34.464756013 +0000
-+++ b/TriCord/source/ui/screen_manager.cpp	2027-01-01 09:36:29.737424913 +0000
-@@ -11,13 +11,21 @@
++++ b/TriCord/source/ui/screen_manager.cpp	2027-01-02 12:37:25.559151376 +0000
+@@ -11,13 +11,20 @@
  #include "ui/forum_screen.h"
  #include "ui/image_manager.h"
  #include "ui/login_screen.h"
@@ -72439,28 +72312,23 @@ diff -ruN a/TriCord/source/ui/screen_manager.cpp b/TriCord/source/ui/screen_mana
 +#include "utils/notification_led.h"
  #include "utils/redraw.h"
 +#include "utils/disguise.h"
-+#include "utils/news_notifier.h"
 +#include "ui/custom_keyboard.h"
  #include "utils/utf8_utils.h"
 +#include "ui/call_screen.h"
  #include <algorithm>
  #include <cmath>
  #include <cstdarg>
-@@ -183,6 +191,13 @@
+@@ -183,6 +190,9 @@
  	return instance;
  }
  
 +namespace {
-+// What a message says, for the notification list; a message with only attachments has no text.
-+std::string newsPreview(const Discord::Message &msg) {
-+	return msg.displayContent.empty() ? msg.content : msg.displayContent;
-+}
 +} // namespace
 +
  void ScreenManager::init() {
  	Config::getInstance().loadTheme();
  	topTarget = C2D_CreateScreenTarget(GFX_TOP, GFX_LEFT);
-@@ -210,6 +225,28 @@
+@@ -210,6 +220,23 @@
  	    },
  	    nullptr);
  
@@ -72472,15 +72340,10 @@ diff -ruN a/TriCord/source/ui/screen_manager.cpp b/TriCord/source/ui/screen_mana
 +		const std::string guildId = client.getGuildIdFromChannel(msg.channelId);
 +		if (guildId.empty() || guildId == "DM") {
 +			ScreenManager::getInstance().showToast(Core::I18n::format(TR("dm.toast"), who));
-+			Utils::NewsNotifier::getInstance().add(true, who, "", newsPreview(msg));
 +		} else {
 +			const Discord::Channel channel = client.getChannel(msg.channelId);
 +			ScreenManager::getInstance().showToast(Core::I18n::format(
 +			    TR("mention.toast"), who, channel.name.empty() ? TR("common.channel") : channel.name));
-+			const Discord::Guild *guild = client.getGuildPtr(guildId);
-+			std::string place = (guild && !guild->name.empty()) ? guild->name + " #" : "#";
-+			place += channel.name.empty() ? TR("common.channel") : channel.name;
-+			Utils::NewsNotifier::getInstance().add(false, who, place, newsPreview(msg));
 +		}
 +		Utils::NotificationLed::getInstance().request();
 +		Utils::requestRedraw();
@@ -72489,7 +72352,7 @@ diff -ruN a/TriCord/source/ui/screen_manager.cpp b/TriCord/source/ui/screen_mana
  	Logger::log("[UI] Screen manager initialized");
  
  	if (!Config::getInstance().isDisclaimerAccepted()) {
-@@ -221,7 +258,54 @@
+@@ -221,7 +248,53 @@
  	}
  }
  
@@ -72539,12 +72402,11 @@ diff -ruN a/TriCord/source/ui/screen_manager.cpp b/TriCord/source/ui/screen_mana
 +}
 +
  void ScreenManager::shutdown() {
-+	Utils::NewsNotifier::getInstance().shutdown();
 +	Utils::NotificationLed::getInstance().shutdown();
  	aptUnhook(&aptCookie);
  	if (currentScreen) {
  		currentScreen->onExit();
-@@ -342,6 +426,15 @@
+@@ -342,6 +415,15 @@
  	case ScreenType::THEME_MANAGER:
  		currentScreen = std::make_unique<ThemeManagerScreen>();
  		break;
@@ -72560,7 +72422,7 @@ diff -ruN a/TriCord/source/ui/screen_manager.cpp b/TriCord/source/ui/screen_mana
  	}
  
  	if (currentScreen) {
-@@ -372,12 +465,48 @@
+@@ -372,12 +454,48 @@
  }
  
  void ScreenManager::update() {
@@ -72610,7 +72472,7 @@ diff -ruN a/TriCord/source/ui/screen_manager.cpp b/TriCord/source/ui/screen_mana
  
  	if (layoutTextBuf) {
  		C2D_TextBufClear(layoutTextBuf);
-@@ -396,6 +525,16 @@
+@@ -396,6 +514,16 @@
  		return;
  	}
  
@@ -72627,7 +72489,7 @@ diff -ruN a/TriCord/source/ui/screen_manager.cpp b/TriCord/source/ui/screen_mana
  	bool callWasVisible = incomingCall.isVisible();
  	incomingCall.update();
  
-@@ -478,6 +617,28 @@
+@@ -478,6 +606,28 @@
  		C2D_TextBufClear(debugTextBuf);
  	}
  
@@ -72656,7 +72518,7 @@ diff -ruN a/TriCord/source/ui/screen_manager.cpp b/TriCord/source/ui/screen_mana
  	C2D_TargetClear(topTarget, colorBackground());
  	C2D_SceneBegin(topTarget);
  
-@@ -697,6 +858,10 @@
+@@ -697,6 +847,10 @@
  }
  
  void ScreenManager::showToast(const std::string &message) {
@@ -72667,7 +72529,7 @@ diff -ruN a/TriCord/source/ui/screen_manager.cpp b/TriCord/source/ui/screen_mana
  	toastMessage = message;
  	toastTimer = 120;
  }
-@@ -723,7 +888,12 @@
+@@ -723,7 +877,12 @@
  }
  
  void ScreenManager::drawToast() {
@@ -72681,7 +72543,7 @@ diff -ruN a/TriCord/source/ui/screen_manager.cpp b/TriCord/source/ui/screen_mana
  	float h = 32.0f;
  	float x = (320.0f - w) / 2.0f;
  	float y = 180.0f;
-@@ -735,7 +905,7 @@
+@@ -735,7 +894,7 @@
  	drawRoundedRect(x + 4, y + h - 2.0f, z + 0.01f, progressW, 1.5f, 0.75f, colorSelection());
  
  	C2D_SceneBegin(bottomTarget);
@@ -72838,14 +72700,8 @@ diff -ruN a/TriCord/source/ui/server_list_screen.cpp b/TriCord/source/ui/server_
  	}
 diff -ruN a/TriCord/source/ui/settings_screen.cpp b/TriCord/source/ui/settings_screen.cpp
 --- a/TriCord/source/ui/settings_screen.cpp	2027-01-01 00:42:34.464824385 +0000
-+++ b/TriCord/source/ui/settings_screen.cpp	2027-01-01 00:42:38.124280085 +0000
-@@ -1,4 +1,5 @@
- #include "ui/settings_screen.h"
-+#include "utils/news_notifier.h"
- #include "core/config.h"
- #include "core/i18n.h"
- #include "log.h"
-@@ -136,6 +137,25 @@
++++ b/TriCord/source/ui/settings_screen.cpp	2027-01-02 12:37:25.559385913 +0000
+@@ -136,6 +136,25 @@
  	theme.onUpdate = [](int val) { Config::getInstance().setThemeType(val); };
  	allItems.push_back(theme);
  
@@ -72871,7 +72727,7 @@ diff -ruN a/TriCord/source/ui/settings_screen.cpp b/TriCord/source/ui/settings_s
  	SettingItem customThemeManager;
  	customThemeManager.label = TR("settings.manage_themes");
  	customThemeManager.description = TR("settings.desc.manage_themes");
-@@ -209,6 +229,97 @@
+@@ -209,6 +228,54 @@
  	notificationSound.onUpdate = [](int val) { Config::getInstance().setNotificationSoundEnabled(val == 1); };
  	allItems.push_back(notificationSound);
  
@@ -72908,27 +72764,7 @@ diff -ruN a/TriCord/source/ui/settings_screen.cpp b/TriCord/source/ui/settings_s
 +	disguise.onUpdate = [](int val) { Config::getInstance().setDisguiseEnabled(val == 1); };
 +	allItems.push_back(disguise);
 +
-+	SettingItem newsNotify;
-+	newsNotify.label = TR("settings.news");
-+	newsNotify.description = TR("settings.desc.news");
-+	newsNotify.type = SettingItemType::TOGGLE;
-+	newsNotify.value = Config::getInstance().isNewsNotifyEnabled() ? 1 : 0;
-+	newsNotify.min = 0;
-+	newsNotify.max = 1;
-+	newsNotify.valueFormatter = [](int val) { return (val == 1) ? TR("common.enabled") : TR("common.disabled"); };
-+	newsNotify.onUpdate = [](int val) { Config::getInstance().setNewsNotifyEnabled(val == 1); };
-+	allItems.push_back(newsNotify);
 +
-+	SettingItem newsBatch;
-+	newsBatch.label = TR("settings.news_batch");
-+	newsBatch.description = TR("settings.desc.news_batch");
-+	newsBatch.type = SettingItemType::STEPPER;
-+	newsBatch.value = Config::getInstance().getNewsBatch();
-+	newsBatch.min = 0;
-+	newsBatch.max = 2;
-+	newsBatch.valueFormatter = [](int val) { return std::string(val == 0 ? "5" : val == 1 ? "10" : "20"); };
-+	newsBatch.onUpdate = [](int val) { Config::getInstance().setNewsBatch(val); };
-+	allItems.push_back(newsBatch);
 +
 +	SettingItem customKeyboard;
 +	customKeyboard.label = TR("settings.custom_keyboard");
@@ -72941,30 +72777,7 @@ diff -ruN a/TriCord/source/ui/settings_screen.cpp b/TriCord/source/ui/settings_s
 +	customKeyboard.onUpdate = [](int val) { Config::getInstance().setCustomKeyboardEnabled(val == 1); };
 +	allItems.push_back(customKeyboard);
 +
-+	SettingItem newsTest;
-+	newsTest.label = TR("settings.news_test");
-+	newsTest.description = TR("settings.desc.news_test");
-+	newsTest.type = SettingItemType::ACTION;
-+	newsTest.action = []() {
-+		std::string detail;
-+		if (Utils::NewsNotifier::getInstance().postTest(detail)) {
-+			ScreenManager::getInstance().showToast(TR("news.test_ok"));
-+		} else {
-+			ScreenManager::getInstance().showToast(Core::I18n::format(TR("news.test_failed"), detail));
-+		}
-+	};
-+	allItems.push_back(newsTest);
 +
-+	SettingItem imeConvert;
-+	imeConvert.label = TR("settings.ime_convert");
-+	imeConvert.description = TR("settings.desc.ime_convert");
-+	imeConvert.type = SettingItemType::TOGGLE;
-+	imeConvert.value = Config::getInstance().isImeConvertEnabled() ? 1 : 0;
-+	imeConvert.min = 0;
-+	imeConvert.max = 1;
-+	imeConvert.valueFormatter = [](int val) { return (val == 1) ? TR("common.enabled") : TR("common.disabled"); };
-+	imeConvert.onUpdate = [](int val) { Config::getInstance().setImeConvertEnabled(val == 1); };
-+	allItems.push_back(imeConvert);
 +
  	// DEVELOPER
  	SettingItem devSection;
@@ -73959,8 +73772,8 @@ diff -ruN a/TriCord/source/utils/image_utils.cpp b/TriCord/source/utils/image_ut
  	if (!tex) {
 diff -ruN a/TriCord/source/utils/ime_convert.cpp b/TriCord/source/utils/ime_convert.cpp
 --- a/TriCord/source/utils/ime_convert.cpp	1970-01-01 00:00:00.000000000 +0000
-+++ b/TriCord/source/utils/ime_convert.cpp	2027-01-01 00:42:38.124591713 +0000
-@@ -0,0 +1,198 @@
++++ b/TriCord/source/utils/ime_convert.cpp	2027-01-02 12:37:25.564358494 +0000
+@@ -0,0 +1,144 @@
 +#include "utils/ime_convert.h"
 +
 +#include "log.h"
@@ -74102,60 +73915,6 @@ diff -ruN a/TriCord/source/utils/ime_convert.cpp b/TriCord/source/utils/ime_conv
 +	return fetch(reading, phrases, error);
 +}
 +
-+std::string convert(const std::string &text) {
-+	if (text.empty() || text.size() > MAX_RUN_BYTES * MAX_RUNS) {
-+		return text;
-+	}
-+
-+	// Split into runs of hiragana and the pass-through characters between them. Anything else: leave the text alone.
-+	struct Piece {
-+		std::string text;
-+		bool hiragana;
-+	};
-+	std::vector<Piece> pieces;
-+	size_t runs = 0;
-+	size_t cursor = 0;
-+	while (cursor < text.size()) {
-+		const size_t start = cursor;
-+		const uint32_t c = Utils::Utf8::decodeNext(text, cursor);
-+		if (cursor <= start) {
-+			return text;
-+		}
-+		const bool kana = isHiragana(c);
-+		if (!kana && !isPassThrough(c)) {
-+			return text;
-+		}
-+		if (pieces.empty() || pieces.back().hiragana != kana) {
-+			pieces.push_back({"", kana});
-+			if (kana) {
-+				runs++;
-+			}
-+		}
-+		pieces.back().text += text.substr(start, cursor - start);
-+	}
-+	if (runs == 0 || runs > MAX_RUNS) {
-+		return text;
-+	}
-+
-+	std::string result;
-+	for (const Piece &piece : pieces) {
-+		if (!piece.hiragana) {
-+			result += piece.text;
-+			continue;
-+		}
-+		if (piece.text.size() > MAX_RUN_BYTES) {
-+			return text;
-+		}
-+		const std::string converted = convertRun(piece.text);
-+		if (converted.empty()) {
-+			// One failure is enough: do not make the person wait for the rest.
-+			return text;
-+		}
-+		result += converted;
-+	}
-+	Logger::log("[Ime] Converted %zu run(s)", runs);
-+	return result;
-+}
 +
 +} // namespace ImeConvert
 +} // namespace Utils
@@ -74222,207 +73981,6 @@ diff -ruN a/TriCord/source/utils/link_utils.cpp b/TriCord/source/utils/link_util
 +}
 +
 +} // namespace Links
-+} // namespace Utils
-diff -ruN a/TriCord/source/utils/news_notifier.cpp b/TriCord/source/utils/news_notifier.cpp
---- a/TriCord/source/utils/news_notifier.cpp	1970-01-01 00:00:00.000000000 +0000
-+++ b/TriCord/source/utils/news_notifier.cpp	2027-01-01 00:42:38.124694702 +0000
-@@ -0,0 +1,197 @@
-+#include "utils/news_notifier.h"
-+
-+#include "core/config.h"
-+#include "core/i18n.h"
-+#include "log.h"
-+#include "utils/disguise.h"
-+#include "utils/utf8_utils.h"
-+
-+#include <3ds.h>
-+
-+#include <cstdint>
-+#include <cstdio>
-+
-+namespace Utils {
-+
-+namespace {
-+
-+const size_t MAX_TITLE_UNITS = 31;
-+const size_t MAX_MESSAGE_UNITS = 1500;
-+const size_t PREVIEW_CHARS = 24;
-+
-+int batchSize() {
-+	switch (Config::getInstance().getNewsBatch()) {
-+	case 0:
-+		return 5;
-+	case 2:
-+		return 20;
-+	default:
-+		return 10;
-+	}
-+}
-+
-+// The first few characters of a message on one line, cut at a character boundary.
-+std::string shorten(const std::string &text, size_t maxChars) {
-+	std::string out;
-+	size_t cursor = 0;
-+	size_t count = 0;
-+	while (cursor < text.size()) {
-+		const size_t start = cursor;
-+		uint32_t c = Utils::Utf8::decodeNext(text, cursor);
-+		if (cursor <= start) {
-+			break;
-+		}
-+		if (c == '\n' || c == '\r' || c == '\t') {
-+			out += ' ';
-+		} else {
-+			out += text.substr(start, cursor - start);
-+		}
-+		if (++count >= maxChars) {
-+			if (cursor < text.size()) {
-+				out += "...";
-+			}
-+			break;
-+		}
-+	}
-+	return out;
-+}
-+
-+std::vector<u16> toUtf16(const std::string &text, size_t maxUnits) {
-+	std::vector<u16> buf(text.size() + 1, 0);
-+	ssize_t n = utf8_to_utf16(buf.data(), (const uint8_t *)text.c_str(), text.size());
-+	if (n < 0) {
-+		n = 0;
-+	}
-+	if ((size_t)n > maxUnits) {
-+		n = (ssize_t)maxUnits;
-+		// Do not end on the first half of a surrogate pair.
-+		if (n > 0 && buf[n - 1] >= 0xD800 && buf[n - 1] <= 0xDBFF) {
-+			n--;
-+		}
-+	}
-+	buf.resize((size_t)n);
-+	return buf;
-+}
-+
-+} // namespace
-+
-+NewsNotifier &NewsNotifier::getInstance() {
-+	static NewsNotifier instance;
-+	return instance;
-+}
-+
-+void NewsNotifier::add(bool direct, const std::string &who, const std::string &place, const std::string &preview) {
-+	if (!Config::getInstance().isNewsNotifyEnabled()) {
-+		return;
-+	}
-+	std::vector<Item> batch;
-+	{
-+		std::lock_guard<std::mutex> lock(mutex);
-+		if (failed) {
-+			return;
-+		}
-+		pending.push_back({direct, who, place, shorten(preview, PREVIEW_CHARS)});
-+		// While the calculator is shown nothing is posted; the batch keeps growing and goes out afterwards.
-+		if ((int)pending.size() < batchSize() || Utils::Disguise::isActive()) {
-+			return;
-+		}
-+		batch.swap(pending);
-+	}
-+	post(batch);
-+}
-+
-+void NewsNotifier::flush() {
-+	std::vector<Item> batch;
-+	{
-+		std::lock_guard<std::mutex> lock(mutex);
-+		if (pending.empty() || failed) {
-+			return;
-+		}
-+		batch.swap(pending);
-+	}
-+	post(batch);
-+}
-+
-+void NewsNotifier::shutdown() {
-+	if (Config::getInstance().isNewsNotifyEnabled()) {
-+		flush();
-+	}
-+	std::lock_guard<std::mutex> lock(mutex);
-+	if (opened) {
-+		newsExit();
-+		opened = false;
-+	}
-+}
-+
-+bool NewsNotifier::postRaw(const std::string &title, const std::string &body, std::string &detail) {
-+	if (!opened) {
-+		Result rc = newsInit();
-+		if (R_FAILED(rc)) {
-+			char buf[48];
-+			snprintf(buf, sizeof(buf), "newsInit 0x%08lX", (unsigned long)rc);
-+			detail = buf;
-+			Logger::log("[News] newsInit failed: 0x%08lX", (unsigned long)rc);
-+			return false;
-+		}
-+		opened = true;
-+	}
-+
-+	const std::vector<u16> title16 = toUtf16(title, MAX_TITLE_UNITS);
-+	const std::vector<u16> body16 = toUtf16(body, MAX_MESSAGE_UNITS);
-+	Result rc = NEWS_AddNotification(title16.data(), (u32)title16.size(), body16.data(), (u32)body16.size(), nullptr, 0,
-+	                                 false);
-+	if (R_FAILED(rc)) {
-+		char buf[48];
-+		snprintf(buf, sizeof(buf), "AddNotification 0x%08lX", (unsigned long)rc);
-+		detail = buf;
-+		Logger::log("[News] AddNotification failed: 0x%08lX", (unsigned long)rc);
-+		return false;
-+	}
-+	return true;
-+}
-+
-+bool NewsNotifier::post(const std::vector<Item> &items) {
-+	std::lock_guard<std::mutex> lock(mutex);
-+	if (failed) {
-+		return false;
-+	}
-+
-+	int dms = 0;
-+	int mentions = 0;
-+	std::string body;
-+	for (const Item &item : items) {
-+		if (item.direct) {
-+			dms++;
-+			body += item.who + " [DM]";
-+		} else {
-+			mentions++;
-+			body += item.who + " [" + item.place + "]";
-+		}
-+		if (!item.preview.empty()) {
-+			body += ": " + item.preview;
-+		}
-+		body += "\n";
-+	}
-+
-+	const std::string title = Core::I18n::format(TR("news.title"), std::to_string(dms), std::to_string(mentions));
-+	std::string detail;
-+	if (!postRaw(title, body, detail)) {
-+		Logger::log("[News] Turning the feature off (%s).", detail.c_str());
-+		failed = true;
-+		return false;
-+	}
-+	Logger::log("[News] Posted a notification: %d direct, %d mention(s)", dms, mentions);
-+	return true;
-+}
-+
-+bool NewsNotifier::postTest(std::string &detail) {
-+	std::lock_guard<std::mutex> lock(mutex);
-+	failed = false;
-+	const bool ok = postRaw("TriCord: test", "Test notification from TriCord.\n", detail);
-+	if (!ok) {
-+		failed = true;
-+	}
-+	return ok;
-+}
-+
 +} // namespace Utils
 diff -ruN a/TriCord/source/utils/notification_led.cpp b/TriCord/source/utils/notification_led.cpp
 --- a/TriCord/source/utils/notification_led.cpp	1970-01-01 00:00:00.000000000 +0000
