@@ -9287,12 +9287,13 @@ diff -ruN a/TriCord/source/ui/settings_screen.cpp b/TriCord/source/ui/settings_s
  	devSection.label = "Developer Options";
 diff -ruN a/TriCord/source/ui/video_player.cpp b/TriCord/source/ui/video_player.cpp
 --- a/TriCord/source/ui/video_player.cpp	1970-01-01 00:00:00.000000000 +0000
-+++ b/TriCord/source/ui/video_player.cpp	2027-01-01 10:28:00.661578475 +0000
-@@ -0,0 +1,373 @@
++++ b/TriCord/source/ui/video_player.cpp	2027-01-02 01:43:12.790381819 +0000
+@@ -0,0 +1,413 @@
 +#include "ui/video_player.h"
 +#include "core/i18n.h"
 +#include "network/network_manager.h"
 +#include "ui/screen_manager.h"
++#include "log.h"
 +#include "utils/redraw.h"
 +#include <citro2d.h>
 +#include <atomic>
@@ -9310,6 +9311,8 @@ diff -ruN a/TriCord/source/ui/video_player.cpp b/TriCord/source/ui/video_player.
 +bool opened = false, paused = false, mvdOn = false, texOn = false;
 +std::atomic<int> generation{0}, download{0}; // download: 0 waiting, 1 done, -1 failed
 +std::string path, error, why; // why: the reason shown under the error
++bool stuck = false; // the decoder stopped answering; only a restart recovers it
++u64 openedAt = 0;
 +int step = 1;                 // 2 when the picture is wider or taller than a texture (1024)
 +FILE *file = nullptr;
 +std::vector<u64> offsets;
@@ -9444,6 +9447,24 @@ diff -ruN a/TriCord/source/ui/video_player.cpp b/TriCord/source/ui/video_player.
 +	return false;
 +}
 +
++bool trace() { return frame <= 5 || frame % 30 == 0; } // which frames to log in detail
++
++bool renderFrame() {
++	const u64 limit = osGetTime() + 1000;
++	Result r;
++	while ((r = mvdstdRenderVideoFrame(&config, false)) == MVD_STATUS_BUSY) {
++		if (osGetTime() > limit) {
++			stuck = true;
++			why += " / decoder timeout";
++			Logger::log("[Video] render timeout at frame %u", (unsigned)frame);
++			return false;
++		}
++		svcSleepThread(1000000);
++	}
++	if (r != MVD_STATUS_OK) Logger::log("[Video] render=0x%08lx", (unsigned long)r);
++	return r == MVD_STATUS_OK;
++}
++
 +bool process(const Bytes &annexB, bool render) {
 +	// One NAL unit per call, each with its start code.
 +	size_t from = 0;
@@ -9455,10 +9476,12 @@ diff -ruN a/TriCord/source/ui/video_player.cpp b/TriCord/source/ui/video_player.
 +		if (n > kInputSize) return false;
 +		memcpy(input, annexB.data() + from, n);
 +		GSPGPU_FlushDataCache(input, n);
++		if (trace()) Logger::log("[Video] frame %u NAL type=%d size=%u ->", (unsigned)frame, n > 3 ? input[3] & 0x1f : -1, (unsigned)n);
 +		Result r = mvdstdProcessVideoFrame(input, n, 0, nullptr);
++		if (trace() || !MVD_CHECKNALUPROC_SUCCESS(r)) Logger::log("[Video] process=0x%08lx", (unsigned long)r);
 +		if (!MVD_CHECKNALUPROC_SUCCESS(r)) return false;
 +		if (render && r != MVD_STATUS_PARAMSET && r != MVD_STATUS_INCOMPLETEPROCESSING) {
-+			mvdstdRenderVideoFrame(&config, true);
++			if (!renderFrame()) return false;
 +		}
 +		from = to;
 +	}
@@ -9478,6 +9501,7 @@ diff -ruN a/TriCord/source/ui/video_player.cpp b/TriCord/source/ui/video_player.
 +		return false;
 +	}
 +	why = std::to_string(width) + "x" + std::to_string(height);
++	Logger::log("[Video] %dx%d frames=%u linearFree=%lu", width, height, (unsigned)sizes.size(), (unsigned long)linearSpaceFree());
 +	codedW = (width + 15) & ~15;
 +	codedH = (height + 15) & ~15;
 +	if (codedW <= 0 || codedH <= 0 || codedW > 1280 || codedH > 1280 || codedW * codedH > 1280 * 736) {
@@ -9494,11 +9518,13 @@ diff -ruN a/TriCord/source/ui/video_player.cpp b/TriCord/source/ui/video_player.
 +	}
 +	memset(output, 0, codedW * codedH * 2);
 +	GSPGPU_FlushDataCache(output, codedW * codedH * 2);
++	Logger::log("[Video] mvdstdInit ->");
 +	if (R_FAILED(mvdstdInit(MVDMODE_VIDEOPROCESSING, MVD_INPUT_H264, MVD_OUTPUT_BGR565, MVD_DEFAULT_WORKBUF_SIZE, nullptr))) {
 +		why += " / decoder init";
 +		return false;
 +	}
 +	mvdOn = true;
++	Logger::log("[Video] mvdstdInit OK");
 +	mvdstdGenerateDefaultConfig(&config, codedW, codedH, codedW, codedH, nullptr, (u32 *)output, nullptr);
 +
 +	int tw = 64, th = 64;
@@ -9554,10 +9580,15 @@ diff -ruN a/TriCord/source/ui/video_player.cpp b/TriCord/source/ui/video_player.
 +}
 +
 +void release() {
-+	if (mvdOn) mvdstdExit();
++	// mvdstdExit also waits for the decoder without a limit, so skip it when stuck.
++	if (mvdOn && !stuck) {
++		Logger::log("[Video] mvdstdExit ->");
++		mvdstdExit();
++		Logger::log("[Video] mvdstdExit OK");
++	}
 +	if (texOn) C3D_TexDelete(&tex);
-+	if (input) linearFree(input);
-+	if (output) linearFree(output);
++	if (input && !stuck) linearFree(input);
++	if (output && !stuck) linearFree(output);
 +	if (file) fclose(file);
 +	mvdOn = texOn = false;
 +	input = nullptr;
@@ -9588,6 +9619,13 @@ diff -ruN a/TriCord/source/ui/video_player.cpp b/TriCord/source/ui/video_player.
 +		error = TR("video.new3ds_only");
 +		return;
 +	}
++	if (stuck) {
++		error = TR("video.unsupported");
++		why = "restart the app";
++		return;
++	}
++	openedAt = osGetTime();
++	Logger::log("[Video] download start");
 +	const int id = ++generation;
 +	path = std::string(kDir) + "tmp_video_" + std::to_string(id) + ".mp4";
 +	const std::string target = path;
@@ -9597,6 +9635,7 @@ diff -ruN a/TriCord/source/ui/video_player.cpp b/TriCord/source/ui/video_player.
 +			    remove(target.c_str()); // closed while downloading
 +			    return;
 +		    }
++		    Logger::log("[Video] download done success=%d", (int)resp.success);
 +		    download = resp.success ? 1 : -1;
 +		    Utils::requestRedraw();
 +	    });
@@ -9654,6 +9693,7 @@ diff -ruN a/TriCord/source/ui/video_player.cpp b/TriCord/source/ui/video_player.
 +
 +void drawBottom() {
 +	std::string text = !error.empty() ? error : !file ? TR("video.loading") : TR("video.hint");
++	if (error.empty() && !file) text += "  " + std::to_string((osGetTime() - openedAt) / 1000) + "s";
 +	drawText(20.0f, 100.0f, 0.5f, 0.5f, 0.5f, ScreenManager::colorText(), text);
 +	if (!error.empty() && !why.empty()) {
 +		drawText(20.0f, 125.0f, 0.5f, 0.5f, 0.5f, ScreenManager::colorTextMuted(), why);
