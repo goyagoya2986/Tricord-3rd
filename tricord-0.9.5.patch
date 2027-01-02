@@ -1873,7 +1873,7 @@ diff -ruN a/TriCord/resources/AppInfo b/TriCord/resources/AppInfo
 +APP_VERSION_MICRO = 5
 diff -ruN a/TriCord/resources/TriCord.rsf b/TriCord/resources/TriCord.rsf
 --- a/TriCord/resources/TriCord.rsf	2027-01-01 00:42:34.425783569 +0000
-+++ b/TriCord/resources/TriCord.rsf	2027-01-01 00:53:16.400624275 +0000
++++ b/TriCord/resources/TriCord.rsf	2027-01-02 01:56:57.683850958 +0000
 @@ -152,6 +152,7 @@
     - boss:U
     - cam:u
@@ -1890,6 +1890,14 @@ diff -ruN a/TriCord/resources/TriCord.rsf b/TriCord/resources/TriCord.rsf
     - pxi:dev
     - ps:ps
     - soc:U
+@@ -205,6 +207,7 @@
+     ir: 0x0004013000003302
+     mcu: 0x0004013000001f02
+     mic: 0x0004013000002002
++    mvd: 0x0004013020004102
+     ndm: 0x0004013000002b02
+     news: 0x0004013000003502
+     nfc: 0x0004013000004002
 diff -ruN a/TriCord/romfs/lang/en_US.json b/TriCord/romfs/lang/en_US.json
 --- a/TriCord/romfs/lang/en_US.json	2027-01-01 00:42:34.426911244 +0000
 +++ b/TriCord/romfs/lang/en_US.json	2027-01-01 09:36:29.738159537 +0000
