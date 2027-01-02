@@ -1873,7 +1873,16 @@ diff -ruN a/TriCord/resources/AppInfo b/TriCord/resources/AppInfo
 +APP_VERSION_MICRO = 5
 diff -ruN a/TriCord/resources/TriCord.rsf b/TriCord/resources/TriCord.rsf
 --- a/TriCord/resources/TriCord.rsf	2027-01-01 00:42:34.425783569 +0000
-+++ b/TriCord/resources/TriCord.rsf	2027-01-02 01:56:57.683850958 +0000
++++ b/TriCord/resources/TriCord.rsf	2027-01-02 02:09:12.448274216 +0000
+@@ -26,7 +26,7 @@
+ 
+   # Minimum Required Kernel Version (below is for 4.5.0)
+   ReleaseKernelMajor            : "02"
+-  ReleaseKernelMinor            : "33"
++  ReleaseKernelMinor            : "44"
+ 
+   # ExtData
+   UseExtSaveData                : false # enables ExtData
 @@ -152,6 +152,7 @@
     - boss:U
     - cam:u
@@ -7331,7 +7340,7 @@ diff -ruN a/TriCord/source/ui/message_list_screen.cpp b/TriCord/source/ui/messag
 +} // namespace UI
 diff -ruN a/TriCord/source/ui/message_screen.cpp b/TriCord/source/ui/message_screen.cpp
 --- a/TriCord/source/ui/message_screen.cpp	2027-01-01 00:42:34.464714605 +0000
-+++ b/TriCord/source/ui/message_screen.cpp	2027-01-01 00:53:01.871298093 +0000
++++ b/TriCord/source/ui/message_screen.cpp	2027-01-02 02:07:44.084516802 +0000
 @@ -1,4 +1,5 @@
  #include "ui/message_screen.h"
 +#include "utils/ime_convert.h"
@@ -8712,7 +8721,47 @@ diff -ruN a/TriCord/source/ui/message_screen.cpp b/TriCord/source/ui/message_scr
  	if (!found) {
  		this->messages.push_back(msg);
  		bool following = followsNewMessages();
-@@ -4325,9 +5398,11 @@
+@@ -4011,17 +5084,23 @@
+ 	drawOverlay(0.98f);
+ 
+ 	float menuW = 200.0f;
+-	float menuH = menuOptions.size() * 25.0f + 9.0f;
++	// At most 9 rows fit on the screen; the list follows the cursor beyond that.
++	const int total = (int)menuOptions.size();
++	const int rows = total < 9 ? total : 9;
++	int first = menuIndex - rows / 2;
++	if (first > total - rows) first = total - rows;
++	if (first < 0) first = 0;
++	float menuH = rows * 25.0f + 9.0f;
+ 	float menuX = (400.0f - menuW) / 2.0f;
+ 	float menuY = (240.0f - menuH) / 2.0f;
+ 
+ 	drawPopupBackground(menuX, menuY, menuW, menuH, 0.99f);
+ 
+-	for (size_t i = 0; i < menuOptions.size(); i++) {
+-		float itemY = menuY + 6.0f + i * 25.0f;
++	for (int i = first; i < first + rows; i++) {
++		float itemY = menuY + 6.0f + (i - first) * 25.0f;
+ 		u32 color = ScreenManager::colorText();
+ 
+-		bool isSelected = (i == (size_t)menuIndex);
++		bool isSelected = (i == menuIndex);
+ 		drawPopupMenuItem(menuX + 5.0f, itemY, menuW - 10.0f, 22.0f, 0.995f, isSelected,
+ 		                  ScreenManager::colorSelection());
+ 
+@@ -4031,6 +5110,11 @@
+ 
+ 		drawCenteredRichText(itemY + 4.0f, 0.996f, 0.5f, 0.5f, color, menuOptions[i], 400.0f);
+ 	}
++	if (total > rows) {
++		const float track = menuH - 12.0f;
++		C2D_DrawRectSolid(menuX + menuW - 4.0f, menuY + 6.0f + track * first / total, 0.997f, 2.0f,
++		                  track * rows / total, ScreenManager::colorTextMuted());
++	}
+ }
+ 
+ float MessageScreen::calculateEmbedHeight(const Discord::Embed &embed, float maxWidth) {
+@@ -4325,9 +5409,11 @@
  		return;
  	}
  
@@ -8726,7 +8775,7 @@ diff -ruN a/TriCord/source/ui/message_screen.cpp b/TriCord/source/ui/message_scr
  
  	C3D_Tex *callTex = UI::ImageManager::getInstance().getLocalImage("romfs:/discord-icons/phone-call.png");
  	if (callTex) {
-@@ -4336,7 +5411,7 @@
+@@ -4336,7 +5422,7 @@
  		C2D_Image img = {callTex, &subtex};
  		C2D_ImageTint tint;
  		C2D_PlainImageTint(&tint, ScreenManager::colorText(), 1.0f);
@@ -8735,7 +8784,7 @@ diff -ruN a/TriCord/source/ui/message_screen.cpp b/TriCord/source/ui/message_scr
  		                iconSize / callTex->width, iconSize / callTex->height);
  	}
  }
-@@ -4467,7 +5542,8 @@
+@@ -4467,7 +5553,8 @@
  }
  
  void MessageScreen::catchUpMessages() {
